@@ -228,7 +228,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             if (!HasBonesDirectory(BonesID))
                 return false;
 
-            return FileExists(BonesID, $"{BonesSavGzName}.bak");
+            return FileExists(BonesID, BonesSavGzBakName);
         }
 
         public override bool IsBonesBlocked(string BonesID)
