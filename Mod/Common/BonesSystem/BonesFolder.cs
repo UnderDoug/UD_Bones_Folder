@@ -19,16 +19,22 @@ using UD_Bones_Folder.Mod.Serialization;
 using UD_Bones_Folder.Mod.BonesSystem.BonesSource;
 using XRL.Collections;
 using ConsoleLib.Console;
+using UD_Bones_Folder.Mod.Logging;
 
 namespace UD_Bones_Folder.Mod.BonesSystem
 {
+    [HasRegisterMethodForDebug]
     public class BonesFolder : BaseBonesSource
     {
         public static string BonesFileName => "LunarRegent";
         public static string BonesInfoName => $"{BonesFileName}.json";
         public static string BonesSavGzName => $"{BonesFileName}.sav.gz";
-        public static string BonesInfoBakName => $"{BonesInfoName}.bak";
         public static string BonesSavGzBakName => $"{BonesSavGzName}.bak";
+
+        public static string BonesJSONFileName => $"{BonesManager.BonesInfoName}.{BonesManager.JsonExt}";
+        public static string BonesSpecFileName => $"{BonesManager.BonesSpecName}.{BonesManager.JsonExt}";
+        public static string BonesStatsFileName => $"{BonesManager.BonesStatsName}.{BonesManager.JsonExt}";
+        public static string ModConfigFileName => $"{BonesManager.ModConfigName}.{BonesManager.JsonExt}";
 
         private readonly IBonesSource.SourceType _Type;
         public override IBonesSource.SourceType Type => _Type;
@@ -76,9 +82,13 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             => DataManager.SanitizePathForDisplay(Path)
             ;
 
-        public static string GetInfoFilePathFor(string BonesID)
-            => IOPath.Combine(BonesID, BonesInfoName)
-            ;
+        public static IEnumerable<string> GetInfoFilePathsFor(string BonesID)
+        {
+            yield return IOPath.Combine(BonesID, BonesJSONFileName);
+            yield return IOPath.Combine(BonesID, BonesSpecFileName);
+            yield return IOPath.Combine(BonesID, BonesStatsFileName);
+            yield return IOPath.Combine(BonesID, ModConfigFileName);
+        }
 
         public static string GetSavGzFilePathFor(string BonesID)
             => IOPath.Combine(BonesID, BonesSavGzName)
@@ -154,8 +164,8 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             => EnsureExists(GetBonesDirectory(BonesID))
             ;
 
-        public virtual string GetFullInfoFilePathFor(string BonesID)
-            => CombinePath(BonesID, BonesInfoName)
+        public virtual IEnumerable<string> GetFullInfoFilePathsFor(string BonesID)
+            => GetInfoFilePathsFor(BonesID).Select(fp => CombinePath(fp))
             ;
 
         public virtual string GetFullSavGzFilePathFor(string BonesID)
@@ -199,7 +209,11 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             if (!HasBonesDirectory(BonesID))
                 return false;
 
-            return FileExists(BonesID, BonesInfoName);
+            return FileExists(BonesID, BonesJSONFileName)
+                && FileExists(BonesID, BonesSpecFileName)
+                && FileExists(BonesID, BonesStatsFileName)
+                && FileExists(BonesID, ModConfigFileName)
+                ;
         }
 
         public override bool HasSavGz(string BonesID)
@@ -228,7 +242,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             string BonesID,
             string FileName,
             Predicate<string> OnlyIfBonesID,
-            Func<string, T> ProcFilePath,
+            Func<string, Task<T>> ProcFilePathAsync,
             string FailedMessage = null,
             bool DeleteIfEmpty = true
             )
@@ -240,7 +254,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                     return default;
 
                 if (OnlyIfBonesID?.Invoke(BonesID) is not false)
-                    return ProcFilePath.Invoke(CombinePath(BonesID, FileName));
+                    return await ProcFilePathAsync.Invoke(CombinePath(BonesID, FileName));
                 else
                 if (!FailedMessage.IsNullOrEmpty())
                     Utils.Warn(FailedMessage);
@@ -260,7 +274,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             }
             catch (ThreadInterruptedException x)
             {
-                throw new ThreadInterruptedException($"Loading File {FileName} for {{{BonesID}}}", x);
+                Utils.Warn($"Loading File {FileName} for {{{BonesID}}}", x);
             }
             catch (Exception x)
             {
@@ -269,13 +283,13 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             return default;
         }
 
-        protected virtual async Task<SaveBonesJSON> LoadJSONAsync(string BonesID, bool DeleteIfEmpty = true)
+        protected virtual async Task<SaveBonesJSON> LoadJSONAsync(string BonesID)
             => await LoadFileAsync(
                 BonesID: BonesID,
-                FileName: BonesInfoName,
+                FileName: BonesJSONFileName,
                 OnlyIfBonesID: HasInfo,
-                ProcFilePath: filePath => File.ReadAllJsonAsync<SaveBonesJSON>(filePath).WaitResult(),
-                FailedMessage: $"Weird bones directory with no .json file present: {SanitizePathForDisplay(GetBonesDirectory(BonesID))}")
+                ProcFilePathAsync: filePath => SaveBonesJSON.GetAsync(filePath),
+                FailedMessage: $"Weird bones directory with no {BonesJSONFileName} file present: {SanitizePathForDisplay(GetBonesDirectory(BonesID))}")
             ;
 
         public override SaveBonesInfo LoadInfo(string BonesID)
@@ -289,8 +303,8 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             {
                 if (await LoadJSONAsync(BonesID) is SaveBonesJSON bonesJSON)
                 {
-                    return SaveBonesJSON.CreateInfoFrom(
-                        SaveBonesJSON: bonesJSON,
+                    return SaveBonesJSON.GetInfoFrom(
+                        BonesJSON: bonesJSON,
                         BonesSource: this);
                 }
             }
@@ -310,34 +324,17 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 .Select(LoadInfo)
             ;
 
-        public override async Task<ModRecordSet> LoadModConfigAsync(string BonesID)
-        {
-            try
-            {
-                using var bonesJSON = await LoadJSONAsync(BonesID);
-
-                if (bonesJSON == null)
-                    return null;
-
-                return bonesJSON.EnabledMods;
-            }
-            catch (ThreadInterruptedException x)
-            {
-                throw new ThreadInterruptedException($"Loading ModConfig for {{{BonesID}}}", x);
-            }
-            catch (Exception x)
-            {
-                Utils.Warn(x);
-            }
-            return null;
-        }
-
         public override async Task<BonesSpec> LoadSpecAsync(string BonesID)
         {
             try
             {
-                using var bonesJSON = await LoadJSONAsync(BonesID);
-                return bonesJSON?.BonesSpec;
+                return await LoadFileAsync(
+                    BonesID: BonesID,
+                    FileName: BonesSpecFileName,
+                    OnlyIfBonesID: HasInfo,
+                    ProcFilePathAsync: filePath => BonesSpec.GetAsync(filePath),
+                    FailedMessage: $"Weird bones directory with no {BonesSpecFileName} file present: {SanitizePathForDisplay(GetBonesDirectory(BonesID))}")
+                ;
             }
             catch (ThreadInterruptedException x)
             {
@@ -354,12 +351,40 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         {
             try
             {
-                using var bonesJSON = await LoadJSONAsync(BonesID);
-                return bonesJSON?.BonesStats;
+                return await LoadFileAsync(
+                    BonesID: BonesID,
+                    FileName: BonesStatsFileName,
+                    OnlyIfBonesID: HasInfo,
+                    ProcFilePathAsync: filePath => BonesStats.GetAsync(filePath),
+                    FailedMessage: $"Weird bones directory with no {BonesStatsFileName} file present: {SanitizePathForDisplay(GetBonesDirectory(BonesID))}")
+                ;
             }
             catch (ThreadInterruptedException x)
             {
                 throw new ThreadInterruptedException($"Loading BonesStats for {{{BonesID}}}", x);
+            }
+            catch (Exception x)
+            {
+                Utils.Warn(x);
+            }
+            return null;
+        }
+
+        public override async Task<ModRecordSet> LoadModConfigAsync(string BonesID)
+        {
+            try
+            {
+                return await LoadFileAsync(
+                    BonesID: BonesID,
+                    FileName: ModConfigFileName,
+                    OnlyIfBonesID: HasInfo,
+                    ProcFilePathAsync: filePath => ModRecordSet.GetAsync(filePath),
+                    FailedMessage: $"Weird bones directory with no {ModConfigFileName} file present: {SanitizePathForDisplay(GetBonesDirectory(BonesID))}")
+                ;
+            }
+            catch (ThreadInterruptedException x)
+            {
+                throw new ThreadInterruptedException($"Loading ModConfig for {{{BonesID}}}", x);
             }
             catch (Exception x)
             {
@@ -373,76 +398,145 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 BonesID: BonesID,
                 FileName: BonesSavGzName,
                 OnlyIfBonesID: HasInfo,
-                ProcFilePath: filePath => new BonesSavGz(BonesID, File.OpenRead(filePath)),
-                FailedMessage: $"Weird bones directory with no .json file present: {SanitizePathForDisplay(GetBonesDirectory(BonesID))}")
+                ProcFilePathAsync: filePath => BonesSavGz.GetAsync(BonesID, filePath),
+                FailedMessage: $"Weird bones directory with no {BonesSavGzName} file present: {SanitizePathForDisplay(GetBonesDirectory(BonesID))}")
             ;
 
         public override async Task<BonesSavGz> LoadSavGzAsync(string BonesID)
             => await GetSaveGzAsync(BonesID)
             ;
 
-        public static async Task SafeWriteSaveBonesJSONAsync(
-            string FileName,
+        public static async Task<ActionResult> SafeWriteBonesFileAsync<T>(
             string Path,
-            SaveBonesJSON BonesJSON,
-            bool RequireExisting = true
+            T BonesFile,
+            bool RequireExisting,
+            Func<Func<Task>, Task> BeforeAfterWrite = null
             )
+            where T : IBonesFile
         {
-            if (FileName.IsNullOrEmpty())
-            {
-                Utils.Warn($"Attempted to safe write SaveBonesJSON to null {nameof(FileName)}");
-                return;
-            }
+            var result = ActionResult.GetFailed();
+            var fileName = BonesFile.GetFileName();
+            bool madeBak = false;
+
+            if (fileName.IsNullOrEmpty())
+                return result.SetMessage($"Attempted to safe write {nameof(BonesFile)} ({BonesFile?.GetType()?.ToStringWithGenerics() ?? "MISSING_BONES_FILE"}) to null {nameof(fileName)}");
 
             if (Path.IsNullOrEmpty())
-            {
-                Utils.Warn($"Attempted to safe write SaveBonesJSON to null {nameof(Path)}");
-                return;
-            }
-            string filePath = IOPath.Combine(Path, FileName);
-            bool fileExists = await FileExistsAsync(filePath);
-            if (!RequireExisting
-                || fileExists)
-            {
-                if (!RequireExisting)
-                    EnsureExists(Path);
+                return result.SetMessage($"Attempted to safe write {nameof(BonesFile)} ({fileName}) to null {nameof(Path)}");
 
-                if (fileExists)
-                    await File.CopyAsync(filePath, $"{filePath}.bak", overwrite: true);
+            string filePath = IOPath.Combine(Path, fileName);
+            string filePathBak = $"{filePath}.bak";
 
-                // Utils.Log($"{nameof(SafeWriteSaveBonesJSONAsync)} {LocationData?.SanitiseForDisplay(Json)}");
-                await BonesJSON.HotSwapCharIconAsync(
-                    EitherSideOf: File.WriteAllTextAsync(filePath, JsonConvert.SerializeObject(BonesJSON, Formatting.Indented)));
-            }
-            else
+            try
             {
-                Utils.Warn($"Attempted to safe write SaveBonesJSON to without existing file to overwrite.");
+                if (!RequireExisting
+                    || await FileExistsAsync(filePath))
+                {
+                    if (!RequireExisting)
+                        EnsureExists(Path);
+
+                    if (await FileExistsAsync(filePath)
+                        && !await FileExistsAsync(filePathBak))
+                    {
+                        try
+                        {
+                            File.Copy(filePath, filePathBak);
+                            madeBak = true;
+                        }
+                        catch (Exception x)
+                        {
+                            Utils.Warn($"Failed to make backup of {filePath}", x);
+                        }
+                    }
+
+                    BeforeAfterWrite ??= BonesFile.BeforeAfterWrite;
+                    await BeforeAfterWrite(() => BonesFile.WriteToFileAsync(filePath));
+                    return result
+                        .SetMessage($"{nameof(BonesFile)} ({fileName}) written{(madeBak ? $" (backup created)" : null)}")
+                        .SetSuccess();
+                }
+                else
+                {
+                    Utils.Warn($"Attempted to safe write {nameof(BonesFile)} ({fileName}) to without existing file to overwrite.");
+                }
             }
+            catch (ThreadInterruptedException x)
+            {
+                string warning = $"Failed saving BonesSavGz for {{{BonesFile?.ID ?? "MISSING_ID"}}}";
+                Utils.Warn(warning, x);
+                result = result.SetCaught(x).AppendMessage(warning);
+
+                if (madeBak
+                    && await FileExistsAsync(filePathBak))
+                {
+                    try
+                    {
+                        File.Copy(filePathBak, filePath);
+                        madeBak = true;
+                    }
+                    catch (Exception x2)
+                    {
+                        Utils.Warn($"Failed to restore backup of {filePath}", x2);
+                    }
+                }
+            }
+            catch (Exception x)
+            {
+                Utils.Warn(x);
+                result = result.SetCaught(x);
+                if (madeBak
+                    && await FileExistsAsync(filePathBak))
+                {
+                    try
+                    {
+                        File.Copy(filePathBak, filePath);
+                        madeBak = true;
+                    }
+                    catch (Exception x2)
+                    {
+                        Utils.Warn($"Failed to restore backup of {filePath}", x2);
+                    }
+                }
+            }
+            finally
+            {
+                if (madeBak
+                    && await FileExistsAsync(filePathBak))
+                {
+                    File.Delete(filePathBak);
+                }
+            }
+            return result;
         }
 
-        public async Task SafeWriteSaveBonesJSON(
-            string BonesID,
-            SaveBonesJSON BonesJSON,
-            bool RequireExisting = true
+        public async Task<ActionResult> SafeWriteBonesFileAsync<T>(
+            T BonesFile,
+            bool RequireExisting
             )
-            => await SafeWriteSaveBonesJSONAsync(
-                FileName: BonesInfoName,
-                Path: CombinePath(BonesID),
-                BonesJSON: BonesJSON,
-                RequireExisting: RequireExisting)
+            where T : IBonesFile
+            => await SafeWriteBonesFileAsync(
+                Path: CombinePath(BonesFile.ID),
+                BonesFile: BonesFile,
+                RequireExisting: RequireExisting,
+                BeforeAfterWrite: BonesFile.BeforeAfterWrite)
+            ;
+
+        public async Task<ActionResult> SafeWriteBonesFileAsync<T>(T BonesFile)
+            where T : IBonesFile
+            => await SafeWriteBonesFileAsync(
+                BonesFile: BonesFile,
+                RequireExisting: false)
             ;
 
         public override async Task<ActionResult> IncrementStatAsync(string BonesID, string StatName)
         {
-            var result = ActionResult.NewFailed();
+            var result = ActionResult.GetFailed();
             try
             {
-                using var bonesJSON = await LoadJSONAsync(BonesID, false);
-                if (bonesJSON == null)
-                    return result.SetMessage($"{nameof(bonesJSON)} is null");
+                using var bonesStats = await LoadStatsAsync(BonesID);
 
-                if (bonesJSON.BonesStats is not BonesStats bonesStats)
-                    return result.SetMessage($"{nameof(bonesJSON)}.{nameof(bonesJSON.BonesStats)} is null");
+                if (bonesStats == null)
+                    return result.SetMessage($"{nameof(bonesStats)} is null");
 
                 var userID = Configuration.Instance?.ID ?? Guid.Empty;
                 bool success = false;
@@ -459,10 +553,9 @@ namespace UD_Bones_Folder.Mod.BonesSystem
 
                 if (success)
                 {
-                    await SafeWriteSaveBonesJSON(BonesID, bonesJSON, true);
                     return result
                         .SetMessage($"{StatName} incremented")
-                        .SetSuccess();
+                        .MergeWith(await SafeWriteBonesFileAsync(bonesStats, true));
                 }
                 else
                     Utils.Warn($"Failed to {nameof(IncrementStat)} {StatName ?? "NO_STAT_NAME"}");
@@ -470,7 +563,9 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             }
             catch (ThreadInterruptedException x)
             {
-                throw new ThreadInterruptedException($"Incrementing BonesStats Stat {StatName} for {{{BonesID}}}", x);
+                string warning = $"Incrementing {nameof(BonesStats)} Stat {StatName} for {{{BonesID}}}";
+                Utils.Warn(warning, x);
+                result = result.SetCaught(x).AppendMessage(warning);
             }
             catch (Exception x)
             {
@@ -480,70 +575,204 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             return result;
         }
 
-        public override async Task<ActionResult> SaveInfoAsync(SaveBonesJSON BonesJSON)
+        public override async Task<ActionResult> SaveInfoAsync(BonesRecord BonesRecord)
         {
-            var result = ActionResult.NewFailed();
+            var result = ActionResult.GetFailed();
             try
             {
-                if (BonesJSON == null)
-                    return result.SetMessage($"{nameof(BonesJSON)} is null");
+                if (BonesRecord == null)
+                    return result.SetMessage($"{nameof(BonesRecord)} is null");
 
-                string bonesID = BonesJSON.ID;
-                using var bonesJSON = BonesJSON.Clone();
-                if (bonesJSON == null)
-                    return result.SetMessage($"{nameof(bonesJSON)} is null");
+                using var writeBatch = PooledBatch<ActionResult>.GetWith(BonesRecord.YieldBonesFiles().Select(SafeWriteBonesFileAsync));
 
-                await SafeWriteSaveBonesJSON(bonesID, bonesJSON, false);
-                return result
-                    .SetMessage($"{nameof(SaveBonesJSON)} written")
-                    .SetSuccess();
+                try
+                {
+                    var batchResults = await writeBatch;
+
+                    if (batchResults.All(r => r.Succeeded || r.Result.Type > ActionResult.ResultType.CompletedWithWarnings))
+                        return result
+                            .SetMessage($"{nameof(BonesRecord)} written")
+                            .SetSuccess();
+
+                    result.SetCompletedWithWarnings();
+                    foreach ((int index, var batchResult) in batchResults.Index())
+                    {
+                        if (!batchResult.Failed)
+                            result.MergeWith(batchResult.Result);
+                        else
+                            result.AppendMessage($"entry {index} failed due to {batchResult.Exception?.GetType().ToStringWithGenerics() ?? "MISSING_EXCEPTION"}")
+                                .SetFailed();
+                    }
+
+                    return result;
+                }
+                catch (Exception x)
+                {
+                    Utils.Warn($"{nameof(writeBatch)} failed", x);
+                }
             }
             catch (ThreadInterruptedException x)
             {
-                throw new ThreadInterruptedException($"Saving BonesInfo for {{{BonesJSON?.ID ?? "MISSING_ID"}}}", x);
+                string warning = $"Failed saving {nameof(BonesRecord)} for {{{BonesRecord?.BonesID ?? "MISSING_ID"}}}";
+                Utils.Warn(warning, x);
+                result = result.SetCaught(x).AppendMessage(warning);
             }
             catch (Exception x)
             {
                 Utils.Warn(x);
-                result = result.SetCaught(x);
+                result.SetCaught(x);
             }
             return result;
         }
 
         public override async Task<ActionResult> SaveSavGzAsync(BonesSavGz BonesSavGz)
         {
-            var result = ActionResult.NewFailed();
+            var result = ActionResult.GetFailed();
+            if (BonesSavGz == null)
+                return result.SetMessage($"{nameof(BonesSavGz)} is null");
+
+            /*if (!HasInfo(BonesSavGz.ID))
+                return result.SetMessage($"Missing {nameof(SaveBonesInfo)} for {{{BonesSavGz.ID}}}");*/
+
+            string path = EnsureBonesDirectory(BonesSavGz.ID);
+            string fileName = BonesSavGzName;
+
+            string filePath = IOPath.Combine(path, fileName);
+            string filePathBak = $"{filePath}.bak";
+
+            bool madeBak = false;
             try
             {
-                if (BonesSavGz == null)
-                    return result.SetMessage($"{nameof(BonesSavGz)} is null");
-
-                if (!HasInfo(BonesSavGz.BonesID))
-                    return result.SetMessage($"Missing {nameof(SaveBonesInfo)} for {{{BonesSavGz.BonesID}}}");
-
-                string path = EnsureBonesDirectory(BonesSavGz.BonesID);
-                string fileName = BonesSavGzName;
-                string filePath = IOPath.Combine(path, fileName);
-                bool madeBak = false;
-                if (await FileExistsAsync(filePath))
+                if (await FileExistsAsync(filePath)
+                    && !await FileExistsAsync(filePathBak))
                 {
-                    madeBak = true;
-                    File.Copy(filePath, $"{filePath}.bak");
+                    try
+                    {
+                        File.Copy(filePath, filePathBak);
+                        madeBak = true;
+                    }
+                    catch (Exception x)
+                    {
+                        Utils.Warn($"Failed to make backup of {filePath}", x);
+                    }
                 }
 
-                await File.WriteAllBytesAsync(filePath, BonesSavGz.Data);
+                await BonesSavGz.WriteToFileAsync(filePath);
                 return result
                     .SetMessage($"{nameof(BonesSavGz)} written{(madeBak ? $" (backup created)" : null)}")
                     .SetSuccess();
             }
             catch (ThreadInterruptedException x)
             {
-                throw new ThreadInterruptedException($"Saving BonesSavGz for {{{BonesSavGz?.BonesID ?? "MISSING_ID"}}}", x);
+                string warning = $"Failed saving {nameof(BonesSavGz)} for {{{BonesSavGz?.ID ?? "MISSING_ID"}}}";
+                Utils.Warn(warning, x);
+                result = result.SetCaught(x).AppendMessage(warning);
+                if (madeBak
+                    && await FileExistsAsync(filePathBak))
+                {
+                    try
+                    {
+                        File.Copy(filePathBak, filePath);
+                        madeBak = true;
+                    }
+                    catch (Exception x2)
+                    {
+                        Utils.Warn($"Failed to restore backup of {filePath}", x2);
+                    }
+                }
             }
             catch (Exception x)
             {
                 Utils.Warn(x);
                 result = result.SetCaught(x);
+                if (madeBak
+                    && await FileExistsAsync(filePathBak))
+                {
+                    try
+                    {
+                        File.Copy(filePathBak, filePath);
+                        madeBak = true;
+                    }
+                    catch (Exception x2)
+                    {
+                        Utils.Warn($"Failed to restore backup of {filePath}", x2);
+                    }
+                }
+            }
+            finally
+            {
+                if (madeBak
+                    && await FileExistsAsync(filePathBak))
+                {
+                    File.Delete(filePathBak);
+                }
+            }
+            return result;
+        }
+
+        [RegisterAsyncMethodForDebug]
+        public override async Task<ActionResult> SaveBonesAsync(BonesRecord BonesRecord, BonesSavGz BonesSavGz)
+        {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(
+                Indent: indent[1],
+                ArgPairs: new Debug.ArgPair[]
+                {
+                    Debug.Arg(nameof(BonesRecord), BonesRecord.GetNullString()),
+                    Debug.Arg(nameof(BonesSavGz), BonesSavGz.GetNullString()),
+                });
+
+            var result = ActionResult.GetFailed();
+            try
+            {
+                using var writeBatch = PooledBatch<ActionResult>.GetWith(SaveInfoAsync(BonesRecord), SaveSavGzAsync(BonesSavGz));
+                Debug.YehNah(nameof(writeBatch), writeBatch.Count, !writeBatch.IsNullOrEmpty(), Indent: indent[2]);
+                try
+                {
+                    var batchResults = await writeBatch;
+                    Debug.YehNah(nameof(batchResults), batchResults.Count, !batchResults.IsNullOrEmpty(), Indent: indent[2]);
+
+                    if (batchResults.All(r => r.Succeeded || r.Result.Type > ActionResult.ResultType.CompletedWithWarnings))
+                    {
+                        Debug.CheckYeh($"All Succeeded", Indent: indent[2]);
+                        return result
+                            .SetMessage($"Bones written")
+                            .SetSuccess();
+                    }
+
+                    result.SetCompletedWithWarnings();
+                    foreach ((int index, var batchResult) in batchResults.Index())
+                    {
+                        if (!batchResult.Failed)
+                            result.MergeWith(batchResult.Result);
+                        else
+                            result.AppendMessage($"entry {index} failed due to {batchResult.Exception?.GetType().ToStringWithGenerics() ?? "MISSING_EXCEPTION"}")
+                                .SetFailed();
+                    }
+
+                    Debug.Log(nameof(result), result, Indent: indent[3]);
+                    if (result.Type > ActionResult.ResultType.Failed)
+                        Debug.YehNah($"Some Succeeded", Indent: indent[2]);
+                    else
+                        Debug.CheckYeh($"All Failed", Indent: indent[2]);
+
+                    return result;
+                }
+                catch (Exception x)
+                {
+                    Utils.Warn($"{nameof(writeBatch)} failed", x);
+                }
+            }
+            catch (ThreadInterruptedException x)
+            {
+                string warning = $"Failed saving Bones for {{{BonesRecord?.BonesID ?? BonesSavGz?.ID ?? "MISSING_ID"}}}";
+                Utils.Warn(warning, x);
+                result = result.SetCaught(x).AppendMessage(warning);
+            }
+            catch (Exception x)
+            {
+                Utils.Warn(x);
+                result.SetCaught(x);
             }
             return result;
         }
@@ -553,7 +782,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             var results = new List<ActionResult>();
             foreach (var bakFileName in (await EnumerateFilesAsync(BonesID)).Where(fp => fp.EndsWith(".bak")))
             {
-                var result = ActionResult.NewFailed();
+                var result = ActionResult.GetFailed();
                 string fileName = bakFileName[..^4];
                 if (FileExists(BonesID, bakFileName))
                 {
@@ -585,27 +814,26 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         public override async Task<ActionResult> BlockBonesAsync(string BonesID)
         {
             Utils.WarnOnce($"{GetType().ToStringWithGenerics()}.{nameof(BlockBones)} is not currently supported.", new NotImplementedException());
-            return await Task.Run(() => ActionResult.NewFailed().SetMessage("Unsupported"));
+            return await Task.Run(() => ActionResult.GetFailed().SetMessage("Unsupported"));
         }
 
         public override async Task<ActionResult> UnblockBonesAsync(string BonesID)
         {
             Utils.WarnOnce($"{GetType().ToStringWithGenerics()}.{nameof(UnblockBones)} is not currently supported.", new NotImplementedException());
-            return await Task.Run(() => ActionResult.NewFailed().SetMessage("Unsupported"));
+            return await Task.Run(() => ActionResult.GetFailed().SetMessage("Unsupported"));
         }
 
-        public override async Task<ActionResult> DeleteInfoAsync(string BonesID)
+        private async Task<ActionResult> DeleteInfoFileAsync(string FilePath)
         {
-            string infoFilePath = GetInfoFilePathFor(BonesID);
+            var result = ActionResult.GetFailed();
             int attempts = 0;
-            var result = ActionResult.NewFailed();
-            while (await FileExistsAsync(CombinePath(infoFilePath)))
+            while (await FileExistsAsync(CombinePath(FilePath)))
             {
                 try
                 {
-                    DeleteFile(infoFilePath);
+                    DeleteFile(FilePath);
                     return result
-                        .SetMessage($"deleted /{infoFilePath}")
+                        .SetMessage($"deleted /{FilePath}")
                         .SetSuccess();
                 }
                 catch (Exception x)
@@ -616,10 +844,32 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                         continue;
                     }
 
-                    Utils.Error($"Error deleting file {SanitizePathForDisplay(CombinePath(infoFilePath))}", x);
+                    Utils.Error($"Error deleting file {SanitizePathForDisplay(CombinePath(FilePath))}", x);
                     result = result.SetCaught(x);
                     break;
                 }
+            }
+            return result;
+        }
+
+        public override async Task<ActionResult> DeleteInfoAsync(string BonesID)
+        {
+            var infoFilePaths = GetInfoFilePathsFor(BonesID);
+            var result = ActionResult.GetFailed();
+            using var deleteBatch = PooledBatch<ActionResult>.GetWith(infoFilePaths.Select(DeleteInfoFileAsync));
+            try
+            {
+                var results = (await deleteBatch).Select(e => e.Result);
+                result.SetSuccess();
+                foreach (var subResult in results)
+                    result.MergeWith(subResult);
+            }
+            catch (Exception x)
+            {
+                Utils.Error($"Failed to {nameof(DeleteInfoAsync)} for {nameof(BonesID)} {{{BonesID}}}", x);
+                result
+                    .AppendCaught(x)
+                    .SetFailed();
             }
             return result;
         }
@@ -628,7 +878,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         {
             string savGzFilePath = GetSavGzFilePathFor(BonesID);
             int attempts = 0;
-            var result = ActionResult.NewFailed();
+            var result = ActionResult.GetFailed();
             while (await FileExistsAsync(savGzFilePath))
             {
                 try
@@ -657,7 +907,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         public override async Task<ActionResult> DeleteBonesAsync(string BonesID)
         {
             if (!HasBonesDirectory(BonesID))
-                return ActionResult.NewSuccess()
+                return ActionResult.GetSuccess()
                     .SetMessage($"No directory");
 
             var result = (await DeleteInfoAsync(BonesID))
@@ -708,28 +958,33 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         public override async Task<IEnumerable<SaveBonesInfo>> ListBonesInfosAsync()
             => (await ListBonesIDsAsync())
                 .Select(LoadInfo)
+                .Where(file => file != null)
             ;
 
         public override async Task<IEnumerable<BonesSpec>> ListBonesSpecsAsync()
             => (await ListBonesIDsAsync())
                 .Select(LoadSpec)
+                .Where(file => file != null)
             ;
 
         public override async Task<IEnumerable<ModRecordSet>> ListModConfigsAsync()
             => (await ListBonesIDsAsync())
                 .Select(LoadModConfig)
+                .Where(file => file != null)
             ;
 
         public override async Task<IEnumerable<string>> GetBonesIDsMatchingSpecAsync(BonesSpec PlayerSpec)
             => (await ListBonesSpecsAsync())
                 .Where(bs => bs.IsWithinSpec(PlayerSpec))
                 .Select(bs => bs.ID)
+                .Where(file => file != null)
             ;
 
         public override async Task<IEnumerable<ModRecordSet>> GetModRecordsMatchingSpecAsync(BonesSpec PlayerSpec)
             => (await ListBonesSpecsAsync())
                 .Where(bs => bs.IsWithinSpec(PlayerSpec))
                 .Select(bs => LoadModConfig(bs.ID))
+                .Where(file => file != null)
             ;
     }
 }

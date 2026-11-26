@@ -11,14 +11,30 @@ using XRL.World;
 namespace UD_Bones_Folder.Mod
 {
     [Serializable]
-    public class LunarPartyIDs : IComposite, IDisposable
+    public class LunarPartyIDs : BasePooled<LunarPartyIDs>, IComposite
     {
+        #region Pooled Getters
+
+        public static LunarPartyIDs Get(string LunarRegent, IEnumerable<string> LunarCourtiers)
+        {
+            var lunarPartyIDs = Get();
+
+            lunarPartyIDs.LunarRegent = LunarRegent;
+            lunarPartyIDs.LunarCourtiers.Clear();
+            lunarPartyIDs.LunarCourtiers.AddRange(LunarCourtiers);
+
+            return lunarPartyIDs;
+        }
+
+        #endregion
+
         public string LunarRegent;
 
         [NonSerialized]
-        public StringSet LunarCourtiers;
+        public readonly StringSet LunarCourtiers = new();
 
         public LunarPartyIDs()
+            : base()
         { }
 
         public virtual void Write(SerializationWriter Writer)
@@ -30,13 +46,10 @@ namespace UD_Bones_Folder.Mod
 
         public virtual void Read(SerializationReader Reader)
         {
-            int count = Reader.ReadOptimizedInt32();
-            if (count >= 0)
-            {
-                LunarCourtiers = new();
-                for (int i = 0; i < count; i++)
-                    LunarCourtiers.Add(Reader.ReadOptimizedString());
-            }
+            LunarCourtiers.Clear();
+            LunarCourtiers.EnsureCapacity(Reader.ReadOptimizedInt32());
+            for (int i = 0; i < LunarCourtiers.Capacity; i++)
+                LunarCourtiers.Add(Reader.ReadOptimizedString());
         }
 
         public bool IsCached(bool Strict = false)
@@ -155,10 +168,10 @@ namespace UD_Bones_Folder.Mod
             return false;
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
             LunarRegent = null;
-            LunarCourtiers = null;
+            LunarCourtiers.Clear();
         }
     }
 }

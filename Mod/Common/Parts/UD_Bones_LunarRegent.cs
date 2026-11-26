@@ -780,7 +780,7 @@ namespace XRL.World.Parts
                         catchFlag = $"{nameof(IsMad)}: false";
 
                     catchFlag = nameof(Description);
-                    SetBakedShortDesc(IsYou: E.IsYou, WhoItWas: E.BonesInfo?.UserHandle ?? Configuration.DefaultOsseousAshHandle);
+                    SetBakedShortDesc(IsYou: E.IsYou, WhoItWas: E.BonesInfo?.UserHandle ?? Configuration.DefaultHandle);
 
                     if (lunarRegent.AddPart<GivesRep>() is GivesRep givesRep)
                     {
@@ -875,8 +875,8 @@ namespace XRL.World.Parts
                         lunarRegent.AddOpinion<OpinionMollify>(player);
                         player.AddOpinion<OpinionMollify>(lunarRegent);
 
-                        catchFlag = $"{nameof(BonesManager.BonesFileName)}AttitudeSetup";
-                        var attitudeSetup = Event.New($"{nameof(BonesManager.BonesFileName)}AttitudeSetup")
+                        catchFlag = $"{nameof(BonesManager.LunarRegent)}AttitudeSetup";
+                        var attitudeSetup = Event.New($"{nameof(BonesManager.LunarRegent)}AttitudeSetup")
                             .SetParameter(nameof(E.LunarObject), lunarRegent)
                             .SetParameter(nameof(The.Player), player);
 

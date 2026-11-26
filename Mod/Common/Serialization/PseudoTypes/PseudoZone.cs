@@ -25,8 +25,104 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 {
     [HasRegisterMethodForDebug]
     [Serializable]
-    public class PseudoZone : IComposite, IDisposable
+    public class PseudoZone : BasePooled<PseudoZone>, IComposite
     {
+        #region Pooled Getters
+
+        [RegisterMethodForDebug(true)]
+        public static PseudoZone Get(Zone Zone)
+        {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(
+                Indent: indent[1],
+                ArgPairs: new Debug.ArgPair[]
+                {
+                    Debug.Arg(nameof(Zone), Zone?.ZoneID ?? "MISSING_ZONE"),
+                });
+
+            if (Zone == null)
+                return null;
+
+            var zoneTerrain = Zone.GetTerrainObject();
+
+            var pseudoZone = Get();
+
+            pseudoZone.ZoneID = Zone.ZoneID;
+
+            pseudoZone.BaseDisplayName = Zone.BaseDisplayName;
+            pseudoZone.DisplayName = Zone.DisplayName;
+            pseudoZone.NameContext = Zone.NameContext;
+            pseudoZone.DefiniteArticle = Zone.DefiniteArticle;
+            pseudoZone.IndefiniteArticle = Zone.IndefiniteArticle;
+            pseudoZone.HasProperName = Zone.HasProperName;
+            pseudoZone.NamedByPlayer = Zone.NamedByPlayer;
+            pseudoZone.IncludeContextInZoneDisplay = Zone.IncludeContextInZoneDisplay;
+            pseudoZone.IncludeStratumInZoneDisplay = Zone.IncludeStratumInZoneDisplay;
+
+            pseudoZone.HasWeather = Zone.HasWeather;
+            pseudoZone.WindDirections = Zone.WindDirections;
+            pseudoZone.WindDuration = Zone.WindDuration;
+            pseudoZone.WindSpeed = Zone.WindSpeed;
+
+            pseudoZone.Tier = Zone.Tier;
+            pseudoZone.NewTier = Zone.NewTier;
+
+            pseudoZone.ZoneTerrainType = zoneTerrain?.GetTagOrStringProperty("Terrain", BonesSpec.MissingTerrainType);
+            pseudoZone.RegionTier = int.Parse(zoneTerrain.GetTag("RegionTier", "1"));
+            pseudoZone.TerrainTravelClass = zoneTerrain?.GetPart<TerrainTravel>()?.TravelClass ?? "none";
+
+            pseudoZone.Properties = The.ZoneManager.ZoneProperties.GetValue(Zone.ZoneID);
+
+            pseudoZone.Width = Zone.Width;
+            pseudoZone.Height = Zone.Height;
+
+            if (Zone.Parts != null)
+            {
+                pseudoZone.ZoneParts = new IZonePart[Zone.Parts.Count];
+                for (int i = 0; i < pseudoZone.ZoneParts.Length; i++)
+                    pseudoZone.ZoneParts[i] = Zone.Parts[i]?.DeepCopy(null);
+            }
+
+            pseudoZone.Map = new PseudoCell[pseudoZone.Width][];
+            for (int i = 0; i < pseudoZone.Width; i++)
+            {
+                pseudoZone.Map[i] = new PseudoCell[pseudoZone.Height];
+                for (int j = 0; j < pseudoZone.Height; j++)
+                {
+                    if (Zone.GetCell(i, j) is not Cell cell)
+                    {
+                        Utils.Error($"Failed to get {nameof(Cell)} from [{i}, {j}]", new ArgumentOutOfRangeException("Coordinates must be for valid cell location"));
+                        continue;
+                    }
+
+                    if (PseudoCell.FromCell(cell) is not PseudoCell pseudoCell)
+                        pseudoCell = PseudoCell.Get(i, j);
+
+                    pseudoZone.Map[i][j] = pseudoCell;
+
+                    foreach ((var address, var gameObject) in pseudoCell.Objects.IteratorSafe())
+                    {
+                        if (gameObject.IsLunarRegent(The.Game.GameID))
+                        {
+                            pseudoZone.LunarPartyAddresses ??= LunarPartyPseudoAddresses.Get();
+                            pseudoZone.LunarPartyAddresses.LunarRegent = address;
+                        }
+                        else
+                        if (gameObject.IsLunarCourtier(The.Game.GameID))
+                        {
+                            pseudoZone.LunarPartyAddresses ??= LunarPartyPseudoAddresses.Get();
+                            pseudoZone.LunarPartyAddresses.LunarCourtiers ??= new(PseudoAddress.DefaultEqualityComparer);
+                            pseudoZone.LunarPartyAddresses.LunarCourtiers.Add(address);
+                        }
+                    }
+                }
+            }
+
+            return pseudoZone;
+        }
+
+        #endregion
+
         public static XRL.Version MinVersion => new(0, 0, 3, 6);
 
         public const string EXTRACT_CONTEXT = "Extract";
@@ -79,15 +175,12 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
         /// </summary>
         public PseudoCell[][] Map;
 
-        public LunarPartyPseudoAddresses LunarParty;
+        public LunarPartyPseudoAddresses LunarPartyAddresses;
 
-        public GameObject LunarRegent => GetAtAddress(LunarParty?.LunarRegent);
-
-        // Not Serialized
-        protected Dictionary<Cell, Rack<PseudoGameObject>> OriginalCells;
-        protected Dictionary<GameObject, (string OriginalActive, string OriginalAbility, string OriginalGameID)> OriginalProps;
+        public GameObject LunarRegent => GetAtAddress(LunarPartyAddresses?.LunarRegent);
 
         public PseudoZone()
+            : base()
         { }
 
         #region Serialization
@@ -203,7 +296,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 
             WritePseudoCells(Writer);
 
-            Writer.WriteComposite(LunarParty);
+            Writer.WriteComposite(LunarPartyAddresses);
         }
 
         #endregion
@@ -304,7 +397,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 for (int j = 0; j < Height; j++)
                 {
                     if (Reader.ReadComposite<PseudoCell>() is not PseudoCell pseudoCell)
-                        pseudoCell = new();
+                        pseudoCell = PseudoCell.Get();
 
                     pseudoCell.ParentZone = this;
                     Map[i][j] = pseudoCell;
@@ -327,104 +420,11 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 
             ReadPseudoCells(Reader);
 
-            LunarParty = Reader.ReadComposite<LunarPartyPseudoAddresses>();
+            LunarPartyAddresses = Reader.ReadComposite<LunarPartyPseudoAddresses>();
         }
 
         #endregion
         #endregion
-
-        [RegisterMethodForDebug(true)]
-        public static PseudoZone FromZone(Zone Zone)
-        {
-            using var indent = new Indent();
-            Debug.LogTypeMethod(
-                Indent: indent[1],
-                ArgPairs: new Debug.ArgPair[]
-                {
-                    Debug.Arg(nameof(Zone), Zone?.ZoneID ?? "MISSING_ZONE"),
-                });
-
-            if (Zone == null)
-                return null;
-
-            var zoneTerrain = Zone.GetTerrainObject();
-            
-            var pseudoZone = new PseudoZone
-            {
-                ZoneID = Zone.ZoneID,
-
-                BaseDisplayName = Zone.BaseDisplayName,
-                DisplayName = Zone.DisplayName,
-                NameContext = Zone.NameContext,
-                DefiniteArticle = Zone.DefiniteArticle,
-                IndefiniteArticle = Zone.IndefiniteArticle,
-                HasProperName = Zone.HasProperName,
-                NamedByPlayer = Zone.NamedByPlayer,
-                IncludeContextInZoneDisplay = Zone.IncludeContextInZoneDisplay,
-                IncludeStratumInZoneDisplay = Zone.IncludeStratumInZoneDisplay,
-
-                HasWeather = Zone.HasWeather,
-                WindDirections = Zone.WindDirections,
-                WindDuration = Zone.WindDuration,
-                WindSpeed = Zone.WindSpeed,
-
-                Tier = Zone.Tier,
-                NewTier = Zone.NewTier,
-
-                ZoneTerrainType = zoneTerrain?.GetTagOrStringProperty("Terrain", BonesSpec.MissingTerrainType),
-                RegionTier = int.Parse(zoneTerrain.GetTag("RegionTier", "1")),
-                TerrainTravelClass = zoneTerrain?.GetPart<TerrainTravel>()?.TravelClass ?? "none",
-
-                Properties = The.ZoneManager.ZoneProperties.GetValue(Zone.ZoneID),
-
-                Width = Zone.Width,
-                Height = Zone.Height,
-            };
-
-            if (Zone.Parts != null)
-            {
-                pseudoZone.ZoneParts = new IZonePart[Zone.Parts.Count];
-                for (int i = 0; i < pseudoZone.ZoneParts.Length; i++)
-                    pseudoZone.ZoneParts[i] = Zone.Parts[i]?.DeepCopy(null);
-            }
-
-            pseudoZone.Map = new PseudoCell[pseudoZone.Width][];
-            for (int i = 0; i < pseudoZone.Width; i++)
-            {
-                pseudoZone.Map[i] = new PseudoCell[pseudoZone.Height];
-                for (int j = 0; j < pseudoZone.Height; j++)
-                {
-                    if (Zone.GetCell(i, j) is not Cell cell)
-                    {
-                        Utils.Error($"Failed to get {nameof(Cell)} from [{i}, {j}]", new ArgumentOutOfRangeException("Coordinates must be for valid cell location"));
-                        continue;
-                    }
-
-                    if (PseudoCell.FromCell(cell) is not PseudoCell pseudoCell)
-                        pseudoCell = new(i, j);
-
-                    pseudoZone.Map[i][j] = pseudoCell;
-
-                    foreach ((var address, var gameObject) in pseudoCell.Objects.IteratorSafe())
-                    {
-                        if (gameObject.IsLunarRegent(The.Game.GameID))
-                        {
-                            pseudoZone.LunarParty ??= new();
-                            pseudoZone.LunarParty.LunarRegent = address;
-                        }
-                        else
-                        if (gameObject.IsLunarCourtier(The.Game.GameID))
-                        {
-                            pseudoZone.LunarParty ??= new();
-                            pseudoZone.LunarParty.LunarCourtiers ??= new(PseudoAddress.EqualityComparer);
-                            pseudoZone.LunarParty.LunarCourtiers.Add(address);
-                        }
-                    }
-                }
-            }
-
-            return pseudoZone;
-        }
 
         [RegisterMethodForDebug(true)]
         public void PrepForFinalizeWrite()
@@ -550,7 +550,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 else
                 if (gameObject.IsLunarCourtier(bonesID))
                 {
-                    lunarParty.LunarCourtiers ??= new(PseudoAddress.EqualityComparer);
+                    lunarParty.LunarCourtiers ??= new(PseudoAddress.DefaultEqualityComparer);
                     lunarParty.LunarCourtiers.Add(address);
                 }
             }
@@ -575,13 +575,14 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             if (bonesID.IsNullOrEmpty())
                 return null;
 
-            LunarParty lunarParty = null;
 
-            LunarParty?.TryRetrieveLunarParty(this, out lunarParty);
+            if (LunarPartyAddresses == null
+                || !LunarPartyAddresses.TryRetrieveLunarParty(this, out var lunarParty))
+                return null;
 
             if (lunarParty == null)
             {
-                lunarParty = new();
+                lunarParty = LunarParty.Get();
                 foreach (var gameObject in YieldObjects())
                 {
                     if (gameObject.IsLunarRegent(bonesID))
@@ -589,7 +590,6 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                     else
                     if (gameObject.IsLunarCourtier(bonesID))
                     {
-                        lunarParty.LunarCourtiers ??= new();
                         lunarParty.LunarCourtiers.Add(gameObject);
                     }
                 }
@@ -697,20 +697,16 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
         {
             Blocked = false;
             if (Map.IsNullOrEmpty()
-                || LunarParty?.LunarRegent == null)
+                || LunarPartyAddresses?.LunarRegent == null)
                 return null;
 
-            var lunarParty = new LunarParty
-            {
-                LunarRegent = GetAtAddress(LunarParty.LunarRegent, Extract: true, BonesInfo),
-                LunarCourtiers = GetAtAddresses(LunarParty.LunarCourtiers, Extract: true, BonesInfo),
-            };
-
-            if (lunarParty.LunarRegent == null)
-            {
-                lunarParty.Obliterate();
+            if (GetAtAddress(LunarPartyAddresses.LunarRegent, Extract: true, BonesInfo) is not GameObject lunarRegent)
                 return null;
-            }
+
+            var lunarCourtiers = GetAtAddresses(LunarPartyAddresses.LunarCourtiers, Extract: true, BonesInfo);
+
+            if (Mod.LunarParty.Get(lunarRegent, lunarCourtiers) is not LunarParty lunarParty)
+                return null;
 
             ProcessContext(ref Context, EXTRACT_CONTEXT);
 
@@ -743,7 +739,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 
             using (var courtiersToRemove = ScopeDisposedList<GameObject>.GetFromPool())
             {
-                foreach (var lunarCourtier in lunarParty.LunarCourtiers.IteratorSafe())
+                foreach (var lunarCourtier in (lunarParty?.LunarCourtiers).IteratorSafe())
                 {
                     if (!EarlyBeforeLoadLunarCourtierEvent.Check(
                         BonesInfo: BonesInfo,
@@ -777,7 +773,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 }
                 foreach (var courtierToRemove in courtiersToRemove)
                 {
-                    lunarParty.LunarCourtiers?.Remove(courtierToRemove);
+                    lunarParty?.LunarCourtiers?.Remove(courtierToRemove);
                     courtierToRemove?.Obliterate();
                 }
             }
@@ -1139,7 +1135,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             Predicate<GameObject> AddWhenNot = null,
             bool IgnoreLocationMismatch = false)
         {
-            if (LunarParty == null)
+            if (LunarPartyAddresses == null)
                 return false;
 
             var rnd = Stat.GetSeededRandomGenerator($"{Const.MOD_PREFIX}{Zone.ZoneID}");
@@ -1150,7 +1146,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 ?? Zone.GetEmptyCells().GetRandomElement(rnd)
                 ?? Zone.GetCells().GetRandomElement(rnd);
 
-            if (!GetCell(LunarParty.LunarRegent).TryApplyToCell(
+            if (!GetCell(LunarPartyAddresses.LunarRegent).TryApplyToCell(
                 Cell: destinationCell,
                 BonesInfo: BonesInfo,
                 LunarRegent: ref LunarRegent,
@@ -1201,7 +1197,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 }
             }
 
-            if (LunarParty.LunarCourtiers is CoalescibleSet<PseudoAddress> lunarCourtiers)
+            if (LunarPartyAddresses.LunarCourtiers is CoalescibleSet<PseudoAddress> lunarCourtiers)
             {
                 var partyCount = lunarCourtiers.Count;
                 var cellsList = destinationCell.GetConnectedSpawnLocations(partyCount * 2);
@@ -1360,7 +1356,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 //Utils.Log($"{1.Indent()}foreach (var lunarCourtier in lunarParty.LunarCourtiers.IteratorSafe())");
                 using (var courtiersToRemove = ScopeDisposedList<GameObject>.GetFromPool())
                 {
-                    foreach (var lunarCourtier in lunarParty.LunarCourtiers.IteratorSafe())
+                    foreach (var lunarCourtier in (lunarParty?.LunarCourtiers).IteratorSafe())
                     {
                         //Utils.Log($"{1.Indent()}{nameof(lunarCourtier)}: {lunarCourtier?.DebugName ?? "NO_COURTIER"}");
                         //Utils.Log($"{2.Indent()}{nameof(TryApplyToZone)}: {nameof(EarlyBeforeLoadLunarCourtierEvent)} & {nameof(BeforeLoadLunarCourtierEvent)}");
@@ -1395,7 +1391,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                     }
                     foreach (var courtierToRemove in courtiersToRemove)
                     {
-                        lunarParty.LunarCourtiers?.Remove(courtierToRemove);
+                        lunarParty.LunarCourtiers.Remove(courtierToRemove);
                         courtierToRemove?.Obliterate();
                     }
                 }
@@ -1416,7 +1412,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                     continue;
 
                 if (!lunarParties.TryGetValue(BonesID, out var lunarParty)
-                    || (lunarParty.LunarCourtiers?.All(courtier => courtier != crossGameObject.Clone) is not false))
+                    || (lunarParty?.LunarCourtiers?.All(courtier => courtier != crossGameObject.Clone) is not false))
                     continue;
 
                 //Transmutation.TransmuteBrain(original, clone);
@@ -1440,7 +1436,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 
         public IEnumerable<PseudoCell> GetRegentBubble(int Radius, Predicate<PseudoCell> Where = null)
         {
-            if (LunarParty?.LunarRegent is not PseudoAddress regentAddress)
+            if (LunarPartyAddresses?.LunarRegent is not PseudoAddress regentAddress)
                 yield break;
 
             if (Radius < 0)
@@ -1488,7 +1484,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             => GetCellsInACosmeticCircle(PseudoCell?.X ?? -1, PseudoCell?.Y ?? -1, Radius)
             ;
 
-        public void Dispose()
+        public override void OnDispose()
         {
             ZoneID = null;
 
@@ -1514,6 +1510,12 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             ZoneParts = null;
             Width = default;
             Height = default;
+
+            foreach (var row in Map.IteratorSafe())
+                foreach (var cell in row)
+                    if (cell != null)
+                        cell.Orphaned = true;
+
             Map = null;
         }
     }

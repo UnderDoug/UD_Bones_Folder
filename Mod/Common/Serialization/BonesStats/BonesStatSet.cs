@@ -1,10 +1,14 @@
 ﻿using System;
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
+using UD_Bones_Folder.Mod.Logging;
 using UD_Bones_Folder.Mod.Serialization;
 
 using XRL.Collections;
@@ -16,8 +20,127 @@ namespace UD_Bones_Folder.Mod
     [Serializable]
     public class BonesStatSet : CoalescibleSet<BonesStat>
     {
+        #region Pooled
+
+        [JsonIgnore]
+        protected static readonly ConcurrentBag<BonesStatSet> UnusedPool = new();
+
+        [JsonIgnore]
+        protected static readonly ArrayPool<BonesStat> DefaultPool = ArrayPool<BonesStat>.Shared;
+
+        [JsonIgnore]
+        protected bool Pooled;
+
+        [JsonIgnore]
+        protected virtual ArrayPool<BonesStat> Pool => DefaultPool;
+
+        public static BonesStatSet Get()
+        {
+            lock (UnusedPool)
+            {
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse();
+            }
+        }
+
+        protected BonesStatSet Reuse()
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics()} not in pool");
+
+            Pooled = false;
+            Items = Pool.Rent(DefaultCapacity);
+            EqualityComparer = BonesStatEqualityComparer.DefaultComparer;
+            Coalescer = Coalescer<BonesStat>.Default;
+            return this;
+        }
+
+        protected override void ClearItems()
+        {
+            if (Size > 0)
+            {
+                Array.Clear(Items, 0, Length);
+                Pool.Return(ref _Items);
+                Length = (Size = 0);
+            }
+        }
+
+        public override void Dispose()
+        {
+            foreach (var bonesStat in this)
+                bonesStat.Dispose();
+
+            base.Dispose();
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+        #region Pooled Getters
+
+        public static BonesStatSet Get(IEnumerable<BonesStat> BonesStats, bool Clone = true)
+        {
+            var statSet = Get();
+            statSet.EnsureCapacity(BonesStats?.Count() ?? 4);
+            foreach (var bonesStat in BonesStats.IteratorSafe())
+            {
+                var newBonesStat = Clone
+                    ? bonesStat.Clone()
+                    : bonesStat
+                    ;
+
+                if (!statSet.Add(newBonesStat)
+                    && Clone)
+                    newBonesStat.Dispose();
+            }
+            return statSet;
+        }
+
+        public static BonesStatSet Get(BonesStatSet Source)
+            => Get(Source.IteratorSafe())
+            ;
+
+        public static BonesStatSet Get(string JSON)
+        {
+            var bonesStats = Get();
+            JsonConvert.PopulateObject(JSON, bonesStats);
+            return bonesStats;
+        }
+
+        #endregion
+        #endregion
+
+        [HasRegisterMethodForDebug]
         public class SetArrayConverter : JsonConverter<BonesStatSet>
         {
+            [ThreadStatic]
+            private static bool _CannotRead;
+            private bool CannotRead
+            {
+                get => _CannotRead;
+                set => _CannotRead = value;
+            }
+
+            [ThreadStatic]
+            private static bool _CannotWrite;
+            private bool CannotWrite
+            {
+                get => _CannotWrite;
+                set => _CannotWrite = value;
+            }
+
+            public override bool CanWrite => !CannotWrite;
+            public override bool CanRead => !CannotRead;
+
+            public SetArrayConverter()
+                : base()
+            { }
+
+            [RegisterMethodForDebug(false)]
             public override BonesStatSet ReadJson(
                 JsonReader Reader,
                 Type ObjectType,
@@ -26,25 +149,50 @@ namespace UD_Bones_Folder.Mod
                 JsonSerializer Serializer
                 )
             {
+                using var indent = new Indent();
+                Debug.LogTypeMethod(
+                    Indent: indent[1],
+                    ArgPairs: new Debug.ArgPair[]
+                    {
+                        Debug.Arg(nameof(ObjectType), ObjectType.ToStringWithGenerics() ?? "MISSING_TYPE"),
+                        Debug.Arg(nameof(ExistingValue), ExistingValue.GetNullString()),
+                        Debug.Arg(nameof(HasExistingValue), HasExistingValue),
+                    });
+
+                if (HasExistingValue
+                    || ExistingValue != null)
+                    return ExistingValue;
+
                 if (Reader.TokenType == JsonToken.StartArray)
                 {
-                    var deserialized = Serializer.Deserialize<BonesStat[]>(Reader);
-                    //Utils.Log($"{nameof(BonesStatSet)}.{nameof(SetArrayConverter)}.{nameof(ReadJson)}, {nameof(deserialized)}: {deserialized?.Length ?? -1}");
-
-                    return new(deserialized);
+                    using (new Utils.PushValue<bool>(true, () => CannotRead, v => CannotRead = v))
+                    {
+                        if (JArray.Load(Reader) is JArray jArray)
+                            return Get(jArray.Select(BonesStat.Get), Clone: false);
+                    }
                 }
-
-                return new();
+                return Get();
             }
 
+            [RegisterMethodForDebug(false)]
             public override void WriteJson(
                 JsonWriter Writer,
                 BonesStatSet Value,
                 JsonSerializer Serializer
                 )
             {
-                //Utils.Log($"{nameof(BonesStatSet)}.{nameof(SetArrayConverter)}.{nameof(WriteJson)}, {nameof(value)}: {(value == null ? "null" : "not null")}");
-                Serializer.Serialize(Writer, (Value ?? new()).ToArray());
+                using var indent = new Indent();
+                Debug.LogTypeMethod(
+                    Indent: indent[1],
+                    ArgPairs: new Debug.ArgPair[]
+                    {
+                        Debug.Arg(nameof(Value), Value.GetNullString()),
+                    });
+
+                using (var value = Get())
+                {
+                    Serializer.Serialize(Writer, (Value ?? value).ToArray());
+                }
             }
         }
 
@@ -71,25 +219,33 @@ namespace UD_Bones_Folder.Mod
                 ;
         }
 
-        public BonesStatSet()
+        private BonesStat[] _Items;
+        protected override BonesStat[] Items
+        {
+            get => _Items;
+            set => _Items = value;
+        }
+
+        protected BonesStatSet()
             : base(BonesStatEqualityComparer.DefaultComparer)
         { }
 
-        public BonesStatSet(IEnumerable<BonesStat> Source)
-            : base(Source, BonesStatEqualityComparer.DefaultComparer)
-        { }
-
-        protected  BonesStatSet(IEnumerable<BonesStat> Source, CompositeEqualityComparer<BonesStat> EqualityComparer, Coalescer<BonesStat> Coalescer)
-            : base(Source, EqualityComparer ?? BonesStatEqualityComparer.DefaultComparer, Coalescer ?? Coalescer<BonesStat>.Default)
-        { }
-
-        public BonesStatSet Clone(CompositeEqualityComparer<BonesStat> EqualityComparer = null, Coalescer<BonesStat> Coalescer = null)
+        protected override void Resize(int Capacity)
         {
-            using var clones = ScopeDisposedList<BonesStat>.GetFromPool();
-            foreach (var bonesStat in this)
-                clones.Add(bonesStat.Clone());
+            if (Capacity == 0)
+                Capacity = DefaultCapacity;
 
-            return new(clones, EqualityComparer ?? GetEqualityComparer(), Coalescer ?? GetCoalescer());
+            Items ??= Pool.Rent(0);
+            var array = Pool.Rent(Capacity);
+            if (Size > 0)
+            {
+                Array.Copy(Items, 0, array, 0, Length);
+                Array.Clear(Items, 0, Length);
+                Pool.Return(Items);
+            }
+
+            Items = array;
+            Size = array.Length;
         }
 
         public BonesStat GetStat(Guid UserID)
@@ -103,7 +259,7 @@ namespace UD_Bones_Folder.Mod
         public bool IncrementStat(Guid UserID)
         {
             if (TryGetStat(UserID, out var stat)
-                || Add(stat = new(UserID, 0)))
+                || Add(stat = BonesStat.Get(UserID, 0)))
             {
                 stat.Increment();
                 return true;
@@ -137,13 +293,5 @@ namespace UD_Bones_Folder.Mod
         public bool HasValue(Guid OsseousAshID)
             => this.Any(stat => stat.UserID == OsseousAshID.ToString())
             ;
-
-        public override void Dispose()
-        {
-            foreach (var item in this)
-                item.Dispose();
-
-            base.Dispose();
-        }
     }
 }

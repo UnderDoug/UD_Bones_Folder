@@ -463,51 +463,55 @@ namespace UD_Bones_Folder.Mod.UI
         {
             //Utils.Log($"{nameof(BonesManagement)}.{nameof(Show)}");
 
-            if (SaveBonesInfoCache is not IEnumerable<SaveBonesInfo> cachedBonesInfos
-                || SaveBonesInfosToUIElements(cachedBonesInfos) is not List<BonesInfoData> bareBones
-                || bareBones.IsNullOrEmpty()
-                || (Bones = new(bareBones)).IsNullOrEmpty())
+            using (var status = new Loading.Status($"Loading Bones...", "Loading Bones"))
             {
-                Utils.Error($"{nameof(BonesManagement)}.{nameof(Show)}: failed to get choices");
-                CompletionSource?.TrySetResult(null);
-                Exit();
-                return;
-            }
-
-            base.Show();
-
-            MainNavContext.commandHandlers ??= new();
-            MainNavContext.commandHandlers.Set(CMD_INSERT, Event.Helpers.Handle(HandleDeleteAll));
-            MainNavContext.commandHandlers.Set(CMD_OPTION, Event.Helpers.Handle(HandleModesButton));
-            //MainNavContext.commandHandlers.Set(CMD_HELP, Event.Helpers.Handle(HandleDownloadButton));
-            //MainNavContext.commandHandlers.Set(???, Event.Helpers.Handle(HandleUploadButton));
-
-            BackButton.gameObject.SetActive(value: true);
-            if (BackButton.navigationContext == null)
-                BackButton.Awake();
-            BackButton.navigationContext.buttonHandlers = new Dictionary<InputButtonTypes, Action>();
-            BackButton.navigationContext.buttonHandlers.Set(InputButtonTypes.AcceptButton, Event.Helpers.Handle(Exit));
-
-            BonesScroller.gameObject.SetActive(value: true);
-            BonesScroller.scrollContext.wraps = true;
-            BonesScroller.BeforeShow(Bones);
-
-            for (int i = 0; i < (BonesScroller.selectionClones?.Count ?? 0); i++)
-            {
-                if (BonesScroller.TryGetSelectionElementsAtIndex(i, Bones, out _, out BonesInfoData bonesData, out SaveManagementRow saveRow))
+                if (SaveBonesInfoCache is not IEnumerable<SaveBonesInfo> cachedBonesInfos
+                    || SaveBonesInfosToUIElements(cachedBonesInfos) is not List<BonesInfoData> bareBones
+                    || bareBones.IsNullOrEmpty()
+                    || (Bones = new(bareBones)).IsNullOrEmpty())
                 {
-                    saveRow.setBonesData(bonesData);
-                    saveRow.deleteButton.context.buttonHandlers = BonesManagementRow.DeleteButtonHandler;
-                    saveRow.context.context.commandHandlers = BonesManagementRow.CommandHandlers;
+                    Utils.Error($"{nameof(BonesManagement)}.{nameof(Show)}: failed to get choices");
+                    CompletionSource?.TrySetResult(null);
+                    Exit();
+                    return;
                 }
-            }
-            SelectionChoiceLocationBox.RemoveAll(delegate (KeyValuePair<SaveManagementRow, GameObject> entry)
-            {
-                return !BonesScroller.selectionClones.Any(delegate (FrameworkUnityScrollChild element)
+            
+
+                base.Show();
+
+                MainNavContext.commandHandlers ??= new();
+                MainNavContext.commandHandlers.Set(CMD_INSERT, Event.Helpers.Handle(HandleDeleteAll));
+                MainNavContext.commandHandlers.Set(CMD_OPTION, Event.Helpers.Handle(HandleModesButton));
+                //MainNavContext.commandHandlers.Set(CMD_HELP, Event.Helpers.Handle(HandleDownloadButton));
+                //MainNavContext.commandHandlers.Set(???, Event.Helpers.Handle(HandleUploadButton));
+
+                BackButton.gameObject.SetActive(value: true);
+                if (BackButton.navigationContext == null)
+                    BackButton.Awake();
+                BackButton.navigationContext.buttonHandlers = new Dictionary<InputButtonTypes, Action>();
+                BackButton.navigationContext.buttonHandlers.Set(InputButtonTypes.AcceptButton, Event.Helpers.Handle(Exit));
+
+                BonesScroller.gameObject.SetActive(value: true);
+                BonesScroller.scrollContext.wraps = true;
+                BonesScroller.BeforeShow(Bones);
+
+                for (int i = 0; i < (BonesScroller.selectionClones?.Count ?? 0); i++)
                 {
-                    return entry.Key == element.gameObject.GetComponent<SaveManagementRow>();
+                    if (BonesScroller.TryGetSelectionElementsAtIndex(i, Bones, out _, out BonesInfoData bonesData, out SaveManagementRow saveRow))
+                    {
+                        saveRow.setBonesData(bonesData);
+                        saveRow.deleteButton.context.buttonHandlers = BonesManagementRow.DeleteButtonHandler;
+                        saveRow.context.context.commandHandlers = BonesManagementRow.CommandHandlers;
+                    }
+                }
+                SelectionChoiceLocationBox.RemoveAll(delegate (KeyValuePair<SaveManagementRow, GameObject> entry)
+                {
+                    return !BonesScroller.selectionClones.Any(delegate (FrameworkUnityScrollChild element)
+                    {
+                        return entry.Key == element.gameObject.GetComponent<SaveManagementRow>();
+                    });
                 });
-            });
+            }
 
             if (Preselected != null
                 || MainMenuBones.ReturnToBones != null)

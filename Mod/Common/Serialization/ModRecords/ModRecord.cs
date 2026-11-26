@@ -11,8 +11,38 @@ using XRL;
 namespace UD_Bones_Folder.Mod
 {
     [JsonObject(MemberSerialization.OptIn)]
-    public class ModRecord : IDisposable
+    [Serializable]
+    public class ModRecord : BasePooled<ModRecord>
     {
+        #region Pooled Getters
+
+        public static ModRecord Get(string ID, string Version, string Title)
+        {
+            var modRecord = Get();
+            modRecord.ID = ID;
+            modRecord.Version = Version;
+            modRecord.Title = Title;
+            return modRecord;
+        }
+
+        public static ModRecord Get(ModRecord Source)
+            => Get(Source?.ID, Source?.Version, Source?.Title)
+            ;
+
+
+        public static ModRecord Get(ModInfo ModInfo)
+        {
+            if (ModInfo == null)
+                return null;
+
+            return Get(
+                ID: ModInfo.ID,
+                Title: GetDisplayName(ModInfo),
+                Version: GetVersion(ModInfo));
+        }
+
+        #endregion
+
         public class EqualityComparer : CompositeEqualityComparer<ModRecord>
         {
             public override bool Equals(ModRecord x, ModRecord y)
@@ -41,24 +71,8 @@ namespace UD_Bones_Folder.Mod
         [JsonIgnore]
         public XRL.Version SemVer => new(Version);
 
-        public ModRecord()
-            : base()
-        { }
-
-        public ModRecord(string ID, string Version, string Title)
-            : this()
-        {
-            this.ID = ID;
-            this.Version = Version;
-            this.Title = Title;
-        }
-
-        public ModRecord(ModRecord Source)
-            : this(Source?.ID, Source?.Version, Source?.Title)
-        { }
-
         public ModRecord Clone()
-            => new(this)
+            => Get(this)
             ;
 
         public string GetDisplayName()
@@ -112,21 +126,23 @@ namespace UD_Bones_Folder.Mod
                 : versionPair[0].Split(";;")
                 ;
 
-            return new ModRecord
-            {
-                ID = rightSideTitle
-                    ? versionPair[0]
-                    : remainingPair[0]
-                    ,
-                Title = remainingPair.Length > 1
-                    ? remainingPair[1]
-                    : null
-                    ,
-                Version = rightSideTitle
-                    ? remainingPair[0]
-                    : versionPair[1]
-                    ,
-            };
+            var modRecord = Get();
+            modRecord.ID = rightSideTitle
+                ? versionPair[0]
+                : remainingPair[0]
+                ;
+
+            modRecord.Title = remainingPair.Length > 1
+                ? remainingPair[1]
+                : null
+                ;
+
+            modRecord.Version = rightSideTitle
+                ? remainingPair[0]
+                : versionPair[1]
+                ;
+
+            return modRecord;
         }
 
         public static string GetDisplayName(ModInfo ModInfo)
@@ -142,34 +158,27 @@ namespace UD_Bones_Folder.Mod
             : "0.0.0"
             ;
 
-        public static ModRecord FromInfo(ModInfo ModInfo)
+        private static IEnumerable<ModRecord> GetWhere(IEnumerable<ModInfo> ModInfos, Predicate<ModRecord> Where = null)
         {
-            if (ModInfo == null)
-                return null;
-
-            return new ModRecord
+            foreach (var modInfo in ModInfos.IteratorSafe())
             {
-                ID = ModInfo.ID,
-                Title = GetDisplayName(ModInfo),
-                Version = GetVersion(ModInfo),
-            };
+                if (Get(modInfo) is ModRecord modRecord)
+                {
+                    if (Where?.Invoke(modRecord) is not false)
+                        yield return modRecord;
+                    else
+                        modRecord.Dispose();
+                }
+            }
         }
 
-        public static IEnumerable<ModRecord> GetRunningMods(Predicate<ModRecord> Where = null)
-        {
-            foreach (var activeMod in ModManager.ActiveMods.IteratorSafe())
-                if (FromInfo(activeMod) is ModRecord modRecord
-                    && Where?.Invoke(modRecord) is not false)
-                    yield return modRecord;
-        }
+        public static IEnumerable<ModRecord> YieldRunningMods(Predicate<ModRecord> Where = null)
+            => GetWhere(ModManager.ActiveMods, Where)
+            ;
 
-        public static IEnumerable<ModRecord> GetAvailableMods(Predicate<ModRecord> Where = null)
-        {
-            foreach (var mod in ModManager.Mods.IteratorSafe())
-                if (FromInfo(mod) is ModRecord modRecord
-                    && Where?.Invoke(modRecord) is not false)
-                    yield return modRecord;
-        }
+        public static IEnumerable<ModRecord> YieldAvailableMods(Predicate<ModRecord> Where = null)
+            => GetWhere(ModManager.Mods, Where)
+            ;
 
         public string ToParsableString()
         {
@@ -188,7 +197,7 @@ namespace UD_Bones_Folder.Mod
             return output;
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
             ID = null;
             Title = null;

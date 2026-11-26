@@ -76,7 +76,15 @@ namespace UD_Bones_Folder.Mod
     {
         #region Consts & PsuedoConsts
 
-        public static string BonesFileName => "LunarRegent";
+        public static string LunarRegent => nameof(LunarRegent);
+        public static string BonesInfoName => "Info";
+        public static string BonesSpecName => nameof(BonesSpec);
+        public static string BonesStatsName => nameof(BonesStats);
+        public static string ModConfigName => nameof(BonesRecord.ModConfig);
+        public static string SavGzName => "Bones";
+
+        public static string SavGzExt => "sav.gz";
+        public static string JsonExt => "json";
 
         public static List<string> PartsLunarRegentsShouldNotHave = new List<string>
         {
@@ -373,18 +381,6 @@ namespace UD_Bones_Folder.Mod
             => GetBonesSourcesFromPool(null)
             ;
 
-        public static string GetSaveFileName(string FileName = null)
-            => !FileName.IsNullOrEmpty()
-            ? $"{FileName}.sav.gz"
-            : SaveBonesInfo.SavGz
-            ;
-
-        public static string GetInfoFileName(string FileName = null)
-            => !FileName.IsNullOrEmpty()
-            ? $"{FileName}.json"
-            : SaveBonesInfo.Json
-            ;
-
         public static SaveBonesInfo DummyBonesInfo
             => SaveBonesInfo.DummyBonesInfo(
                 VisibilityMode: BonesManagement.instance?.VisibilityMode ?? BonesManagement.VisibilityModes.All,
@@ -494,150 +490,129 @@ namespace UD_Bones_Folder.Mod
         }
 
         public static async Task<List<ResponseInfo>> UploadBonesAsync(
-            SaveBonesJSON BonesJSON,
-            byte[] BonesSavGz
+            BonesRecord BonesRecord,
+            byte[] SavGz
             )
         {
             if (Options.EnableOsseousAshUploads)
             {
-                if (!BonesSavGz.IsNullOrEmpty())
+                if (!SavGz.IsNullOrEmpty())
                 {
                     try
                     {
-                        return await Task.Run(() => ServerUtils.UploadBones(BonesJSON, new(BonesJSON.ID, BonesSavGz)));
+                        return await Task.Run(() => ServerUtils.UploadBones(BonesRecord, BonesSavGz.Get(BonesRecord.BonesID, SavGz)));
                     }
                     catch (Exception x)
                     {
-                        Utils.Error($"{nameof(UploadBonesAsync)} failed to upload Bones with BonesID {{{BonesJSON.ID}}}", x);
+                        Utils.Error($"{nameof(UploadBonesAsync)} failed to upload Bones with BonesID {{{BonesRecord.BonesID}}}", x);
                     }
                 }
                 else
-                    Utils.Warn($"{nameof(BonesSavGz)} is null or empty for BonesID {{{BonesJSON.ID}}}. Upload aborted.");
+                    Utils.Warn($"{nameof(SavGz)} is null or empty for BonesID {{{BonesRecord.BonesID}}}. Upload aborted.");
             }
             return null;
         }
 
         public static async Task<bool> TryUploadBonesAsync(
-            SaveBonesJSON SaveBonesJSON,
+            BonesRecord BonesRecord,
             byte[] BonesSavGz
             )
-            => !(await UploadBonesAsync(SaveBonesJSON, BonesSavGz)).IsNullOrEmpty()
+            => !(await UploadBonesAsync(BonesRecord, BonesSavGz)).IsNullOrEmpty()
             ;
 
         [RegisterMethodForDebug(true)]
-        public static async Task<bool> SaveBonesFileAsync(SaveBonesJSON BonesJSON, BonesSavGz BonesSavGz)
+        public static async Task<bool> SaveBonesFileAsync(BonesRecord BonesRecord, BonesSavGz BonesSavGz)
         {
-            await ServerUtils.WebContext;
+            // await ServerUtils.WebContext;
             using var indent = new Indent();
             Debug.LogTypeMethod(
                 Indent: indent[1],
                 ArgPairs: new Debug.ArgPair[]
                 {
-                    Debug.Arg(nameof(BonesJSON), BonesJSON.GetNullString()),
+                    Debug.Arg(nameof(BonesRecord), BonesRecord.GetNullString()),
                     Debug.Arg(nameof(BonesSavGz), BonesSavGz.GetNullString()),
                 });
 
-            BonesJSON.Size = BonesSavGz.Data.LongLength;
-            using var bonesSources = GetBonesSourcesFromPool(BonesSources.SourceCanHoard);
-            bool anySuccess = false;
-            using (var sourceResults = ScopeDisposedList<KeyValuePair<IBonesSource, ActionResult>>.GetFromPool())
+            try
             {
-                using (var failedSources = ScopeDisposedList<KeyValuePair<IBonesSource, Exception>>.GetFromPool())
+                string bonesID = BonesRecord.BonesID;
+                BonesRecord.SaveBonesJSON.Size = BonesSavGz.Data.LongLength;
+                using var bonesSources = GetBonesSourcesFromPool(BonesSources.SourceCanHoard);
+                bool anySuccess = false;
+                using (var sourceResults = ScopeDisposedList<KeyValuePair<IBonesSource, ActionResult>>.GetFromPool())
                 {
-                    using var hoardableSources = ScopeDisposedList<IBonesSource>.GetFromPoolFilledWith(bonesSources.GetHoardableSources());
-                    Debug.YehNah($"{nameof(hoardableSources)}({hoardableSources.Count})", Indent: indent[2]);
-                    using var saveBatch = PooledBatch<ActionResult>.GetWith(hoardableSources.Select(bs => bs.SaveBonesAsync(BonesJSON, BonesSavGz)));
-                    Debug.YehNah($"{nameof(saveBatch)}({saveBatch.Count})", Indent: indent[2]);
-                    using var saveResults = await saveBatch;
-                    Debug.YehNah($"{nameof(saveResults)}({saveResults.Count})", Indent: indent[2]);
-                    for (int i = 0; i < hoardableSources.Count && i < saveResults.Count; i++)
+                    using (var failedSources = ScopeDisposedList<KeyValuePair<IBonesSource, Exception>>.GetFromPool())
                     {
-                        var bonesSource = hoardableSources[i];
-                        Debug.Log($"Processing {nameof(bonesSource)} {bonesSource?.DisplayName?.Strip() ?? "MISSING_SOURCE"}", Indent: indent[2]);
-                        var saveResult = saveResults[i];
-
-                        if (saveResult.Succeeded)
+                        using var hoardableSources = ScopeDisposedList<IBonesSource>.GetFromPoolFilledWith(bonesSources.GetHoardableSources());
+                        Debug.YehNah($"{nameof(hoardableSources)}({hoardableSources.Count})", Indent: indent[2]);
+                        using var saveBatch = PooledBatch<ActionResult>.GetWith(hoardableSources.Select(bs => bs.SaveBonesAsync(BonesRecord, BonesSavGz)));
+                        Debug.YehNah($"{nameof(saveBatch)}({saveBatch.Count})", Indent: indent[2]);
+                        using var saveResults = await saveBatch;
+                        Debug.YehNah($"{nameof(saveResults)}({saveResults.Count})", Indent: indent[2]);
+                        for (int i = 0; i < hoardableSources.Count && i < saveResults.Count; i++)
                         {
-                            sourceResults.Add(new(bonesSource, saveResult.Result));
-                            if (bonesSource is BonesFolder folderSource)
+                            var bonesSource = hoardableSources[i];
+                            Debug.Log($"Processing {nameof(bonesSource)} {bonesSource?.DisplayName?.Strip() ?? "MISSING_SOURCE"}", Indent: indent[2]);
+                            var saveResult = saveResults[i];
+
+                            if (saveResult.Succeeded)
                             {
-                                try
+                                sourceResults.Add(new(bonesSource, saveResult.Result));
+                                if (bonesSource is BonesFolder folderSource)
                                 {
-                                    MemoryHelper.GCCollect();
-                                    CheckBonesSave(folderSource.GetFullSavGzFilePathFor(BonesJSON.ID));
-                                }
-                                catch (Exception x)
-                                {
-                                    failedSources.Add(new(bonesSource, x));
-                                    continue;
+                                    try
+                                    {
+                                        MemoryHelper.GCCollect();
+                                        CheckBonesSave(folderSource.GetFullSavGzFilePathFor(bonesID));
+                                    }
+                                    catch (Exception x)
+                                    {
+                                        failedSources.Add(new(bonesSource, x));
+                                        continue;
+                                    }
                                 }
                             }
-                        }
-                        else
-                        {
-                            if (!bonesSource.IsOnline())
-                                failedSources.Add(new(bonesSource, saveResult.Exception));
                             else
-                                Utils.Error($"{bonesSource.DisplayName} failed to {nameof(bonesSource.SaveBones)}", saveResult.Exception);
+                            {
+                                if (!bonesSource.IsOnline())
+                                    failedSources.Add(new(bonesSource, saveResult.Exception));
+                                else
+                                    Utils.Error($"{bonesSource.DisplayName} failed to {nameof(bonesSource.SaveBones)}", saveResult.Exception);
+                            }
                         }
+                        if (!failedSources.IsNullOrEmpty())
+                            HoardBonesError(bonesID, failedSources, true);
                     }
 
-                    /*foreach (var bonesSource in bonesSources.GetHoardableSources())
-                    {
-                        try
-                        {
-                            sourceResults.Add(new(bonesSource, bonesSource.SaveBones(BonesJSON, BonesSavGz)));
-                            if (bonesSource is BonesFolder folderSource)
-                            {
-                                try
-                                {
-                                    MemoryHelper.GCCollect();
-                                    CheckBonesSave(folderSource.GetFullSavGzFilePathFor(BonesJSON.ID));
-                                }
-                                catch (Exception x)
-                                {
-                                    failedSources.Add(new(bonesSource, x));
-                                    continue;
-                                }
-                            }
-                        }
-                        catch (Exception x)
-                        {
-                            if (!bonesSource.IsOnline())
-                                failedSources.Add(new(bonesSource, x));
-                            else
-                                Utils.Error($"{bonesSource.DisplayName} failed to {nameof(bonesSource.SaveBones)}", x);
-                        }
-                    }*/
+                    anySuccess = sourceResults.Any(kvp => (bool)kvp.Value);
+                    bool allFullSuccess = sourceResults.All(kvp => kvp.Value.Type >= ActionResult.ResultType.Pending);
 
-                    if (!failedSources.IsNullOrEmpty())
-                        HoardBonesError(BonesJSON.ID, failedSources, true);
-                }
-
-                anySuccess = sourceResults.Any(kvp => (bool)kvp.Value);
-                bool allFullSuccess = sourceResults.All(kvp => kvp.Value.Type >= ActionResult.ResultType.Pending);
-
-                if (!anySuccess)
-                    Utils.Error($"Failed to save Bones with BonesID {{{BonesJSON.ID}}}:");
-                else
-                {
-                    if (!allFullSuccess)
-                        Utils.Warn($"Successfully saved Bones with BonesID {{{BonesJSON.ID}}} to some bones sources:");
+                    if (!anySuccess)
+                        Utils.Error($"Failed to save Bones with BonesID {{{bonesID}}}:");
                     else
-                        Utils.Info($"Successfully saved Bones with BonesID {{{BonesJSON.ID}}} to all bones sources:");
-                }
+                    {
+                        if (!allFullSuccess)
+                            Utils.Warn($"Successfully saved Bones with BonesID {{{bonesID}}} to some bones sources:");
+                        else
+                            Utils.Info($"Successfully saved Bones with BonesID {{{bonesID}}} to all bones sources:");
+                    }
 
-                sourceResults.Loggregate(
-                    Proc: kvp => $"{kvp.Key.DisplayName.Strip()} => {kvp.Value}",
-                    Empty: $"no bones sources",
-                    PostProc: s => $"{1.Indent()}: {s}");
+                    sourceResults.Loggregate(
+                        Proc: kvp => $"{kvp.Key.DisplayName.Strip()} => {kvp.Value}",
+                        Empty: $"no bones sources",
+                        PostProc: s => $"{1.Indent()}: {s}");
+                }
+                return anySuccess;
             }
-            BonesSavGz?.Dispose();
-            return anySuccess;
+            finally
+            {
+                BonesRecord.Dispose();
+                BonesSavGz.Dispose();
+            }
         }
 
         [RegisterMethodForDebug(true)]
-        public async Task HoardBonesAsync(
+        public Task HoardBonesAsync(
             IDeathEvent DeathEvent,
             GameObject LunarRegent,
             bool DoStatus = true
@@ -666,37 +641,30 @@ namespace UD_Bones_Folder.Mod
 
                 if (saveTask?.IsCompleted is false)
                 {
-                    _ = ReturnSaveTaskNullWithLogMessage(abort($"{nameof(SaveTask)} is not null and not complete"));
-                    return;
+                    return ReturnSaveTaskNullWithLogMessage(abort($"{nameof(SaveTask)} is not null and not complete"));
                 }
 
                 if (The.Game is not XRLGame game)
                 {
-                    _ = ReturnSaveTaskNullWithLogMessage(abort($"{Utils.CallChain(nameof(The), nameof(The.Game))} is null"));
-                    return;
+                    return ReturnSaveTaskNullWithLogMessage(abort($"{Utils.CallChain(nameof(The), nameof(The.Game))} is null"));
                 }
 
                 if (!game.Running)
                 {
-                    _ = ReturnSaveTaskNullWithLogMessage(abort($"!{Utils.CallChain(nameof(The), nameof(The.Game), nameof(The.Game.Running))}"));
-                    return;
+                    return ReturnSaveTaskNullWithLogMessage(abort($"!{Utils.CallChain(nameof(The), nameof(The.Game), nameof(The.Game.Running))}"));
                 }
 
                 if (LunarRegent?.CurrentZone is not Zone currentZone)
                 {
-                    _ = ReturnSaveTaskNullWithLogMessage(abort($"{nameof(currentZone)} is null"));
-                    return;
+                    return ReturnSaveTaskNullWithLogMessage(abort($"{nameof(currentZone)} is null"));
                 }
 
                 if (SerializationWriter.Get() is not SerializationWriter writer)
                 {
-                    _ = ReturnSaveTaskNullWithLogMessage(abort($"failed to get {nameof(SerializationWriter)}"));
-                    return;
+                    return ReturnSaveTaskNullWithLogMessage(abort($"failed to get {nameof(SerializationWriter)}"));
                 }
 
                 PrepareZoneObjectsForNextRun(currentZone, GameID, LunarRegent);
-
-                string saveFileName = GetSaveFileName();
 
                 Debug.Log(nameof(GetBonesSourcesFromPool), Indent: indent[2]);
                 using var bonesSources = GetBonesSourcesFromPool(BonesSources.SourceCanHoard);
@@ -706,31 +674,26 @@ namespace UD_Bones_Folder.Mod
                 if (DoStatus)
                     status = Loading.StartTask("Hoarding Bones");
 
-                var originalContext = The.CurrentContext;
+                // var originalContext = The.CurrentContext;
                 try
                 {
                     EnsureWallTime(game);
 
-                    Debug.Log($"{nameof(game)}.{nameof(Extensions.CreateSaveBonesJSON)}", Indent: indent[2]);
-                    var saveBonesJSON = game.CreateSaveBonesJSON(DeathEvent, LunarRegent);
+                    Debug.Log($"{nameof(game)}.{nameof(Extensions.GetBonesRecordFromPool)}", Indent: indent[2]);
+                    var bonesRecord = game.GetBonesRecordFromPool(DeathEvent, LunarRegent);
 
                     Debug.Log($"{nameof(writer)}.{nameof(writer.Start)}", Indent: indent[2]);
                     writer.Start(XRLGame.SaveVersion);
                     Debug.Log($"{nameof(writer)}.{nameof(writer.Write)}({nameof(SERIALIZATION_CHECK)})", SERIALIZATION_CHECK, Indent: indent[2]);
                     writer.Write(SERIALIZATION_CHECK);
 
-                    Debug.Log($"{nameof(writer)}.{nameof(writer.Write)}({nameof(saveBonesJSON.GameVersion)})", saveBonesJSON.GameVersion, Indent: indent[2]);
-                    writer.Write(saveBonesJSON.GameVersion);
-
-                    /*var bonesSpec = new BonesSpec(LunarRegent, currentZone);
-
-                    writer.Write(BONES_SPEC_POS);
-                    writer.WriteComposite(bonesSpec);*/
+                    Debug.Log($"{nameof(writer)}.{nameof(writer.Write)}({nameof(bonesRecord.SaveBonesJSON.GameVersion)})", bonesRecord.SaveBonesJSON.GameVersion, Indent: indent[2]);
+                    writer.Write(bonesRecord.SaveBonesJSON.GameVersion);
 
                     Debug.Log($"{nameof(writer)}.{nameof(writer.Write)}({nameof(BONES_ZONE_POS)})", BONES_ZONE_POS, Indent: indent[2]);
                     writer.Write(BONES_ZONE_POS);
 
-                    var pseudoZone = PseudoZone.FromZone(currentZone);
+                    var pseudoZone = PseudoZone.Get(currentZone);
                     Debug.Log($"{nameof(writer)}.{nameof(writer.WriteComposite)}({nameof(pseudoZone)})", pseudoZone?.ZoneID ?? "MISSING_PSUEDOZONE", Indent: indent[2]);
                     writer.WriteComposite(pseudoZone);
 
@@ -752,17 +715,16 @@ namespace UD_Bones_Folder.Mod
                             gZipStream.Write(buffer, 0, (int)writer.Stream.Length);
                         }
                         Debug.Log($"using new {nameof(BonesSavGz)}", Indent: indent[2]);
-                        var bonesSavGz = new BonesSavGz(The.Game.GameID, memoryStream.ToArray());
-                        _ = SaveBonesFileAsync(saveBonesJSON, bonesSavGz);
+                        var bonesSavGz = BonesSavGz.Get(The.Game.GameID, memoryStream.ToArray());
+                        _ = SaveBonesFileAsync(bonesRecord, bonesSavGz);
                     }
-                    return;
+                    return null;
                 }
                 catch (Exception x)
                 {
                     SerializationWriter.Release(writer);
                     HoardBonesError(The.Game.GameID, bonesSources, x, true);
-                    SaveTask = Task.FromException(x);
-                    return;
+                    return SaveTask = Task.FromException(x);
                 }
                 finally
                 {
@@ -770,7 +732,7 @@ namespace UD_Bones_Folder.Mod
                     MemoryHelper.GCCollectMax();
                     _HasSaveBones = null;
                     status.Dispose();
-                    await originalContext;
+                    // await originalContext;
                 }
             }
         }
@@ -1234,7 +1196,7 @@ namespace UD_Bones_Folder.Mod
 
                     bonesData = new BonesData
                     {
-                        BonesID = BonesInfo.ID,
+                        ID = BonesInfo.ID,
                         PseudoZone = loadedPseudoZone,
                         Handle = BonesInfo.UserHandle,
                     };
@@ -2064,7 +2026,7 @@ namespace UD_Bones_Folder.Mod
                     if (Blocked)
                         EncounteredBones(bonesID);
                     else
-                        Z.SetZoneProperty(nameof(bonesData.BonesID), null);
+                        Z.SetZoneProperty(nameof(bonesData.ID), null);
 
                     FailedToLoad(bonesID);
                     return false;
@@ -2218,7 +2180,7 @@ namespace UD_Bones_Folder.Mod
                 return;
 
             bool blocked = false;
-            if (allocation.BonesID is string existingBonesID)
+            if (allocation.ID is string existingBonesID)
             {
                 if (FromEvent.GetType() == typeof(ZoneBuiltEvent)
                     && !existingBonesID.IsNullOrEmpty()
@@ -2257,7 +2219,7 @@ namespace UD_Bones_Folder.Mod
                 ;
 
             bool infoNotEncounteredAndWithinSpec(SaveBonesInfo SaveBonesInfo)
-                => notEncounteredAndWithinSpec(SaveBonesInfo.BonesSpec)
+                => notEncounteredAndWithinSpec(SaveBonesInfo.Spec)
                 ;
 
             if (GetEligibleSaveBonesInfo(infoNotEncounteredAndWithinSpec, IgnoreCache) is IEnumerable<SaveBonesInfo> bonesInfos
@@ -2337,7 +2299,7 @@ namespace UD_Bones_Folder.Mod
                                         Icon = bonesInfo.FlippedRender,
                                         Callback = e => Task.Run(delegate ()
                                         {
-                                            allocation.BonesID = e.ID;
+                                            allocation.ID = e.ID;
                                             var result = AttemptToLoadBones(
                                                 Z: Z,
                                                 BonesInfo: e,
@@ -2396,18 +2358,18 @@ namespace UD_Bones_Folder.Mod
                                     Context: Context
                                     ).IsCancel())
                                 {
-                                    allocation.BonesID = pickedBones.ID;
+                                    allocation.ID = pickedBones.ID;
                                     result = UIUtils.CascadableResult.CancelSilent;
                                     break;
                                 }
                                 if (blocked)
                                 {
-                                    allocation.BonesID = pickedBones.ID;
+                                    allocation.ID = pickedBones.ID;
                                     allocation.SetBlocked();
                                     result = UIUtils.CascadableResult.CancelSilent;
                                     break;
                                 }
-                                allocation.BonesID = null;
+                                allocation.ID = null;
                             }
                             catch (Exception x)
                             {

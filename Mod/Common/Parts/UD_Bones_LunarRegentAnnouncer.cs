@@ -132,7 +132,7 @@ namespace XRL.World.Parts
                             message: Markup.Transform(message),
                             contextTitle: title,
                             afterRender: new FlippableRender(render, false),
-                            PopupID: $"{nameof(BonesZoneBuilder)}::{BonesManager.BonesFileName}");
+                            PopupID: $"{nameof(BonesZoneBuilder)}::{BonesManager.LunarRegent}");
                     }
                     $"{title} {message}".StartReplace().AddObject(LunarRegent).EmitMessage(AlwaysVisible: true);
                     return true;

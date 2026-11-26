@@ -11,17 +11,18 @@ using XRL.World;
 namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 {
     [Serializable]
-    public class LunarPartyPseudoAddresses : IComposite, IDisposable
+    public class LunarPartyPseudoAddresses : BasePooled<LunarPartyPseudoAddresses>, IComposite
     {
-        [NonSerialized]
-        public PseudoAddress LunarRegent;
+        public bool WantFieldReflection => false;
 
-        [NonSerialized]
+        public PseudoAddress LunarRegent;
         public CompositeSet<PseudoAddress> LunarCourtiers;
 
         public LunarPartyPseudoAddresses()
+            : base()
         { }
 
+        #region Serialization
         public virtual void Write(SerializationWriter Writer)
         {
             Writer.WriteComposite(LunarRegent);
@@ -33,6 +34,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             LunarRegent = Reader.ReadComposite<PseudoAddress>();
             LunarCourtiers = Reader.ReadCompositeSet<PseudoAddress>();
         }
+        #endregion
 
         public bool TryRetrieveLunarParty(
             PseudoZone Zone,
@@ -59,11 +61,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             if (!TryRetrieveLunarParty(Zone, out GameObject LunarRegent, out CoalescibleSet<GameObject> LunarCourtiers))
                 return false;
 
-            LunarParty = new LunarParty
-            {
-                LunarRegent = LunarRegent,
-                LunarCourtiers = LunarCourtiers,
-            };
+            LunarParty = LunarParty.Get(LunarRegent, LunarCourtiers);
             return true;
         }
 
@@ -85,7 +83,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             return false;
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
             LunarRegent = null;
             LunarCourtiers = null;

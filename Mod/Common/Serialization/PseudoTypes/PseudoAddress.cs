@@ -13,12 +13,65 @@ using XRL.World;
 namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 {
     [Serializable]
-    public class PseudoAddress : IComposite
+    public class PseudoAddress : BasePooled<PseudoAddress>, IComposite
     {
-        [Serializable]
-        public class PseudoAddressEqualityComparer : CompositeEqualityComparer<PseudoAddress>
+        #region Pooled Getters
+
+        public static PseudoAddress Get(
+            string ZoneID,
+            int X,
+            int Y,
+            int I
+            )
         {
-            public PseudoAddressEqualityComparer()
+            var pseudoAddress = Get();
+
+            pseudoAddress.ZoneID = ZoneID;
+            pseudoAddress.X = X;
+            pseudoAddress.Y = Y;
+            pseudoAddress.I = I;
+
+            return pseudoAddress;
+        }
+
+        public static PseudoAddress Get(GameObject GameObject)
+            => Get(
+                ZoneID: GameObject?.CurrentZone?.ZoneID,
+                X: GameObject?.CurrentCell?.X ?? -1,
+                Y: GameObject?.CurrentCell?.Y ?? -1,
+                I: GameObject?.CurrentCell?.Objects?.IndexOf(GameObject) ?? -1)
+            ;
+
+        public static PseudoAddress Get(Cell Cell, GameObject GameObject, int I)
+            => Get(
+                ZoneID: GameObject?.CurrentZone?.ZoneID,
+                X: Cell?.X ?? -1,
+                Y: Cell?.Y ?? -1,
+                I: I)
+            ;
+
+        public static PseudoAddress Get(PseudoCell Cell, GameObject GameObject, int I)
+            => Get(
+                ZoneID: GameObject?.CurrentZone?.ZoneID,
+                X: Cell?.X ?? -1,
+                Y: Cell?.Y ?? -1,
+                I: I)
+            ;
+
+        public static PseudoAddress Get(PseudoCell Cell, int I)
+            => Get(
+                ZoneID: Cell?.ParentZone?.ZoneID,
+                X: Cell?.X ?? -1,
+                Y: Cell?.Y ?? -1,
+                I: I)
+            ;
+
+        #endregion
+
+        [Serializable]
+        public class EqualityComparer : CompositeEqualityComparer<PseudoAddress>
+        {
+            public EqualityComparer()
                 : base()
             { }
 
@@ -42,7 +95,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 ;
         }
 
-        public static PseudoAddressEqualityComparer EqualityComparer = new();
+        public static readonly EqualityComparer DefaultEqualityComparer = new();
 
         public string ZoneID;
         public int X;
@@ -50,49 +103,8 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
         public int I;
 
         public PseudoAddress()
+            : base()
         { }
-
-        public PseudoAddress(string ZoneID, int X, int Y, int I)
-            : this()
-        {
-            this.ZoneID = ZoneID;
-            this.X = X;
-            this.Y = Y;
-            this.I = I;
-        }
-
-        public PseudoAddress(GameObject GameObject)
-            : this(
-                ZoneID: GameObject?.CurrentZone?.ZoneID,
-                X: GameObject?.CurrentCell?.X ?? -1,
-                Y: GameObject?.CurrentCell?.Y ?? -1,
-                I: GameObject?.CurrentCell?.Objects?.IndexOf(GameObject) ?? -1)
-        { }
-
-        public PseudoAddress(Cell Cell, GameObject GameObject, int I)
-            : this(
-                ZoneID: GameObject?.CurrentZone?.ZoneID,
-                X: Cell?.X ?? -1,
-                Y: Cell?.Y ?? -1,
-                I: I)
-        { }
-
-        public PseudoAddress(PseudoCell Cell, GameObject GameObject, int I)
-            : this(
-                ZoneID: GameObject?.CurrentZone?.ZoneID,
-                X: Cell?.X ?? -1,
-                Y: Cell?.Y ?? -1,
-                I: I)
-        { }
-
-        public PseudoAddress(PseudoCell Cell, int I)
-            : this(
-                ZoneID: Cell?.ParentZone?.ZoneID,
-                X: Cell?.X ?? -1,
-                Y: Cell?.Y ?? -1,
-                I: I)
-        { }
-
 
         public override string ToString()
             => $"{ZoneID}@{X},{Y}:{I}"
@@ -138,6 +150,14 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 return false;
 
             return (Object = objectRack[I].GameObject) != null;
+        }
+
+        public override void OnDispose()
+        {
+            ZoneID = null;
+            X = 0;
+            Y = 0;
+            I = 0;
         }
     }
 

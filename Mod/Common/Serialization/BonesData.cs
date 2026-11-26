@@ -33,7 +33,7 @@ namespace UD_Bones_Folder.Mod
         public static BonesManager BonesManager => BonesManager.System;
         public static OsseousAsh.Configuration Config => OsseousAsh.Configuration.Instance;
 
-        public string BonesID;
+        public string ID;
         public Zone BonesZone;
         public PseudoZone PseudoZone;
 
@@ -45,7 +45,7 @@ namespace UD_Bones_Folder.Mod
         public BonesData(string BonesID, Zone BonesZone, string Handle = null)
             : this()
         {
-            this.BonesID = BonesID;
+            this.ID = BonesID;
             this.BonesZone = BonesZone;
 
             if (!Handle.IsNullOrEmpty())
@@ -133,9 +133,7 @@ namespace UD_Bones_Folder.Mod
             if (BonesZone == null)
                 return null;
 
-            using var crossGameObjects = ScopeDisposedList<CrossGameObject>.GetFromPool();
-
-            var lunarParty = new LunarParty();
+            var lunarParty = LunarParty.Get();
             foreach (var bonesCell in BonesZone.GetCells())
             {
                 if (bonesCell.Objects is not ObjectRack bonesObjects)
@@ -149,8 +147,8 @@ namespace UD_Bones_Folder.Mod
                         string catchFlag = "top";
                         try
                         {
-                            if (!bonesObject.IsLunarRegent(BonesID)
-                                && !bonesObject.IsLunarCourtier(BonesID))
+                            if (!bonesObject.IsLunarRegent(ID)
+                                && !bonesObject.IsLunarCourtier(ID))
                                 continue;
 
                             var crossGameObject = CrossGameObject.CreateFrom(bonesObject);
@@ -171,7 +169,7 @@ namespace UD_Bones_Folder.Mod
 
                                     go.AddPart(new UD_Bones_ReportBones
                                     {
-                                        LoadedBonesID = BonesID,
+                                        LoadedBonesID = ID,
                                         SerializedBaseID = serializedBaseID,
                                     });
                                 });
@@ -189,10 +187,10 @@ namespace UD_Bones_Folder.Mod
                             catchFlag = nameof(Extensions.TryFeverWarp);
                             bonesObject.TryFeverWarp(BonesInfo.ID);
 
-                            if (bonesObject.IsLunarRegent(BonesID))
+                            if (bonesObject.IsLunarRegent(ID))
                             {
                                 if (bonesObject.TryGetPart(out UD_Bones_LunarRegent lunarRegentPart))
-                                    if (lunarRegentPart.BonesID == BonesID)
+                                    if (lunarRegentPart.BonesID == ID)
                                         lunarParty.LunarRegent = bonesObject;
 
                                 ProcPreLoad?.Invoke(bonesObject);
@@ -209,11 +207,8 @@ namespace UD_Bones_Folder.Mod
                                 ProcPostLoad?.Invoke(bonesObject);
                             }
 
-                            if (bonesObject.IsLunarCourtier(BonesID))
-                            {
-                                lunarParty.LunarCourtiers ??= new();
+                            if (bonesObject.IsLunarCourtier(ID))
                                 lunarParty.LunarCourtiers.Add(bonesObject);
-                            }
 
                             catchFlag = nameof(GameObject.CurrentCell);
                             if (bonesObject.CurrentCell is Cell oldBonesCell)
@@ -229,7 +224,7 @@ namespace UD_Bones_Folder.Mod
 
             using (var courtiersToRemove = ScopeDisposedList<GameObject>.GetFromPool())
             {
-                foreach (var lunarCourtier in lunarParty.LunarCourtiers.IteratorSafe())
+                foreach (var lunarCourtier in (lunarParty?.LunarCourtiers).IteratorSafe())
                 {
                     if (!EarlyBeforeLoadLunarCourtierEvent.Check(
                         BonesInfo: BonesInfo,
@@ -259,35 +254,17 @@ namespace UD_Bones_Folder.Mod
                 }
                 foreach (var courtierToRemove in courtiersToRemove)
                 {
-                    lunarParty.LunarCourtiers?.Remove(courtierToRemove);
+                    lunarParty.LunarCourtiers.Remove(courtierToRemove);
                     courtierToRemove?.Obliterate();
                 }
             }
-
-            foreach (var crossGameObject in crossGameObjects)
-            {
-                if (crossGameObject.Clone is not GameObject clone
-                    || crossGameObject.Original is not GameObject original)
-                    continue;
-
-                if (crossGameObject.Clone == lunarParty.LunarRegent)
-                    continue;
-
-                if (lunarParty.LunarCourtiers.IsNullOrEmpty()
-                    || lunarParty.LunarCourtiers.All(courtier => courtier != crossGameObject.Clone))
-                    continue;
-
-                //Transmutation.TransmuteBrain(original, clone);
-            }
-
-            crossGameObjects?.Clear();
 
             if (lunarParty.LunarRegent == null)
             {
                 lunarParty.Dispose();
                 return null;
             }
-            //AfterBonesZoneLoadedEvent.Send(BonesZone, BonesID, lunarParty?.LunarRegent, BonesZone);
+
             return lunarParty;
         }
 
@@ -318,19 +295,19 @@ namespace UD_Bones_Folder.Mod
             Blocked = false;
 
             //Utils.Log($"{nameof(BonesData)}.{nameof(Apply)}({nameof(Zone)}: {Zone?.ZoneID ?? "NO_ZONE"})");
-            if (Zone.GetZoneProperty(nameof(BonesID), null) is string existingBonesID)
+            if (Zone.GetZoneProperty(nameof(ID), null) is string existingBonesID)
             {
-                if (existingBonesID != BonesID)
+                if (existingBonesID != ID)
                     Utils.Warn($"Loading {nameof(SaveBonesInfo)} for zone that has already loaded a different bones: " +
-                        $"{nameof(existingBonesID)} {existingBonesID}, {nameof(BonesData)}.{nameof(BonesID)} {BonesID}. " +
+                        $"{nameof(existingBonesID)} {existingBonesID}, {nameof(BonesData)}.{nameof(ID)} {ID}. " +
                         $"Zone may have errors.");
                 else
                     Utils.Warn($"{nameof(SaveBonesInfo)} for zone that has already loaded this bones: " +
-                        $"{nameof(existingBonesID)} {existingBonesID}, {nameof(BonesData)}.{nameof(BonesID)} {BonesID}. " +
+                        $"{nameof(existingBonesID)} {existingBonesID}, {nameof(BonesData)}.{nameof(ID)} {ID}. " +
                         $"Zone may have errors.");
             }
 
-            Zone.SetZoneProperty(nameof(BonesID), BonesID);
+            Zone.SetZoneProperty(nameof(ID), ID);
 
             using var status = Loading.StartTask($"Materializing Lunar Regent", Visible: false);
             if (PseudoZone != null)
@@ -437,7 +414,7 @@ namespace UD_Bones_Folder.Mod
 
                                     go.AddPart(new UD_Bones_ReportBones
                                     {
-                                        LoadedBonesID = BonesID,
+                                        LoadedBonesID = ID,
                                         SerializedBaseID = serializedBaseID,
                                     });
                                 });
@@ -460,7 +437,7 @@ namespace UD_Bones_Folder.Mod
                             {
                                 lunarParties ??= new();
                                 if (!lunarParties.TryGetValue(lunarRegentPart.BonesID, out var lunarParty))
-                                    lunarParty = lunarParties[lunarRegentPart.BonesID] = new();
+                                    lunarParty = lunarParties[lunarRegentPart.BonesID] = LunarParty.Get();
                                 lunarParty.LunarRegent = bonesObject;
                             }
                             else
@@ -468,16 +445,15 @@ namespace UD_Bones_Folder.Mod
                             {
                                 lunarParties ??= new();
                                 if (!lunarParties.TryGetValue(lunarCoutierPart.BonesID, out var lunarParty))
-                                    lunarParty = lunarParties[lunarCoutierPart.BonesID] = new();
+                                    lunarParty = lunarParties[lunarCoutierPart.BonesID] = LunarParty.Get();
 
-                                lunarParty.LunarCourtiers ??= new();
                                 lunarParty.LunarCourtiers.Add(bonesObject);
                             }
 
                             bonesObject.SanitizeParts();
 
                             catchFlag = $"{nameof(Extensions.IsLunarRegent)}?";
-                            if (bonesObject.IsLunarRegent(BonesID))
+                            if (bonesObject.IsLunarRegent(ID))
                             {
                                 catchFlag = $"{nameof(Extensions.IsLunarRegent)}: true";
                                 LunarRegent = bonesObject;
@@ -507,15 +483,15 @@ namespace UD_Bones_Folder.Mod
                                 catchFlag = nameof(Description);
                                 if (LunarRegent.TryGetPart(out Description description))
                                 {
-                                    string whoItWas = Handle ?? OsseousAsh.Configuration.DefaultOsseousAshHandle;
+                                    string whoItWas = Handle ?? OsseousAsh.Configuration.DefaultHandle;
                                     if (BonesInfo.IsYou)
                                         whoItWas = $"you";
 
                                     description._Short = $"It was {whoItWas}.";
                                 }
 
-                                catchFlag = $"{nameof(BonesManager.BonesFileName)}AttitudeSetup";
-                                var attitudeSetup = Event.New($"{nameof(BonesManager.BonesFileName)}AttitudeSetup")
+                                catchFlag = $"{nameof(BonesManager.LunarRegent)}AttitudeSetup";
+                                var attitudeSetup = Event.New($"{nameof(BonesManager.LunarRegent)}AttitudeSetup")
                                     .SetParameter(nameof(LunarRegent), LunarRegent)
                                     .SetParameter(nameof(The.Player), The.Player);
 
@@ -561,10 +537,10 @@ namespace UD_Bones_Folder.Mod
                     if (lunarParty.LunarRegent == null)
                         continue;
 
-                    if (regentID != BonesID)
+                    if (regentID != ID)
                         continue;
 
-                    foreach (var lunarCourtier in lunarParty.LunarCourtiers.IteratorSafe())
+                    foreach (var lunarCourtier in (lunarParty?.LunarCourtiers).IteratorSafe())
                         if (lunarCourtier.TryGetPart(out UD_Bones_LunarCourtier lunarCourtierPart))
                             lunarCourtierPart.PerformAllyship(lunarParty.LunarRegent, Force: true, Initial: true);
                 }
@@ -582,7 +558,7 @@ namespace UD_Bones_Folder.Mod
                 if (lunarParties.IsNullOrEmpty())
                     continue;
 
-                if (!lunarParties.TryGetValue(BonesID, out var lunarParty)
+                if (!lunarParties.TryGetValue(ID, out var lunarParty)
                     || lunarParty.LunarCourtiers.IsNullOrEmpty()
                     || lunarParty.LunarCourtiers.All(courtier => courtier != crossGameObject.Clone))
                     continue;
@@ -596,7 +572,7 @@ namespace UD_Bones_Folder.Mod
 
             crossGameObjects?.Clear();
 
-            AfterBonesZoneLoadedEvent.Send(Zone, BonesID, LunarRegent, BonesZone);
+            AfterBonesZoneLoadedEvent.Send(Zone, ID, LunarRegent, BonesZone);
             return LunarRegent != null;
         }
 
@@ -674,7 +650,7 @@ namespace UD_Bones_Folder.Mod
 
         public void Dispose()
         {
-            BonesID = null;
+            ID = null;
             BonesZone?.Release();
             BonesZone = null;
             PseudoZone?.Dispose();

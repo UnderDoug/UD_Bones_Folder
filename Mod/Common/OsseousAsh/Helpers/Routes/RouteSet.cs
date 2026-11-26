@@ -182,10 +182,31 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             get => GetValue(nameof(BonesStatSets));
             set => SetValue(nameof(BonesStatSets), value);
         }
+        public Route BonesStatSetsUser
+        {
+            get => GetValue(nameof(BonesStatSetsUser));
+            set => SetValue(nameof(BonesStatSetsUser), value);
+        }
+        public Route BonesStatSetsSimple
+        {
+            get => GetValue(nameof(BonesStatSetsSimple));
+            set => SetValue(nameof(BonesStatSetsSimple), value);
+        }
+
         public Route BonesStatSet
         {
             get => GetValue(nameof(BonesStatSet));
             set => SetValue(nameof(BonesStatSet), value);
+        }
+        public Route BonesStatSetUser
+        {
+            get => GetValue(nameof(BonesStatSetUser));
+            set => SetValue(nameof(BonesStatSetUser), value);
+        }
+        public Route BonesStatSetSimple
+        {
+            get => GetValue(nameof(BonesStatSetSimple));
+            set => SetValue(nameof(BonesStatSetSimple), value);
         }
 
         public Route UpdateBonesStats

@@ -486,18 +486,57 @@ namespace UD_Bones_Folder.Mod.Logging
                 CallingMethod: CallingMethod)
             ;
 
-        public readonly struct ArgPair
+        public struct ArgPair : IDisposable
         {
-            public static ArgPair Empty = default;
+            #region Pooled
 
-            private readonly string Name;
-            private readonly object Value;
+            [JsonIgnore]
+            private static readonly ConcurrentBag<ArgPair> UnusedPool = new();
 
-            public ArgPair(string Name, object Value)
+            [JsonIgnore]
+            private bool Pooled;
+
+            public static ArgPair Get(string Name, object Value)
             {
+                lock (UnusedPool)
+                {
+                    if (!UnusedPool.TryTake(out var result))
+                        result = new() { Pooled = true };
+
+                    return result.Reuse(Name, Value);
+                }
+            }
+
+            private ArgPair Reuse(string Name, object Value)
+            {
+                if (!Pooled)
+                    throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics()} not in pool");
+
+                Pooled = false;
                 this.Name = Name;
                 this.Value = Value;
+                return this;
             }
+
+            public void Dispose()
+            {
+                Name = null;
+                Value = null;
+
+                if (!Pooled)
+                {
+                    Pooled = true;
+                    lock (UnusedPool)
+                        UnusedPool.Add(this);
+                }
+            }
+
+            #endregion
+
+            public static ArgPair Empty = default;
+
+            private string Name;
+            private object Value;
 
             public override readonly string ToString()
                 => Name.IsNullOrEmpty() 
@@ -505,25 +544,29 @@ namespace UD_Bones_Folder.Mod.Logging
                 : $"{Name}: {Value}"
                 ;
 
-            public Indent Log(Indent Indent, [CallerMemberName] string CallingMethod = "")
-                => Debug.Log(Name, Value, Indent ?? LastIndent, CallingMethod)
+            public Indent Log(Indent Indent, bool Dispose = true, [CallerMemberName] string CallingMethod = "")
+            {
+                Debug.Log(Name, Value, Indent ?? LastIndent, CallingMethod);
+                if (Dispose)
+                    this.Dispose();
+                return Indent;
+            }
+
+            public Indent Log(bool Dispose = true, [CallerMemberName] string CallingMethod = "")
+                => Log(null, Dispose, CallingMethod)
                 ;
 
-            public Indent Log([CallerMemberName] string CallingMethod = "")
-                => Log(null, CallingMethod)
+            public Indent Log(int Offset, bool Dispose = true, [CallerMemberName] string CallingMethod = "")
+                => Log(LastIndent[Offset], Dispose, CallingMethod)
                 ;
 
-            public Indent Log(int Offset, [CallerMemberName] string CallingMethod = "")
-                => Log(LastIndent[Offset], CallingMethod)
-                ;
-
-            public override bool Equals(object obj)
+            public override readonly bool Equals(object obj)
                 => (obj is ArgPair argPairObj
                     && Equals(argPairObj))
                 || base.Equals(obj)
                 ;
 
-            public bool Equals(ArgPair Other)
+            public readonly bool Equals(ArgPair Other)
             {
                 if (Name != Other.Name)
                     return false;
@@ -534,7 +577,7 @@ namespace UD_Bones_Folder.Mod.Logging
                 return Value == Other.Value;
             }
 
-            public override int GetHashCode()
+            public override readonly int GetHashCode()
                 => (Name?.GetHashCode() ?? 0) ^ (Value?.GetHashCode() ?? 0)
                 ;
 
@@ -548,7 +591,7 @@ namespace UD_Bones_Folder.Mod.Logging
         }
 
         public static ArgPair Arg(string Name, object Value)
-            => new(Name, Value)
+            => ArgPair.Get(Name, Value)
             ;
 
         public static ArgPair Arg(object Value)
@@ -567,27 +610,39 @@ namespace UD_Bones_Folder.Mod.Logging
             => ArgRef($"ref {Name}", null)
             ;
 
+        private static string ProcessArgPairs(ArgPair[] ArgPairs, bool Dispose = true)
+        {
+            try
+            {
+                return ArgPairs.IteratorSafe()
+                    .Where(ap => ap != ArgPair.Empty)
+                    .Select(ap => ap.ToString())
+                    .Aggregate(
+                        seed: (string)null,
+                        func: CommaSpaceDelimitedAggregator);
+            }
+            finally
+            {
+                if (Dispose)
+                    foreach (var argPair in ArgPairs)
+                        argPair.Dispose();
+            }
+        }
+
         public static Indent LogTypeMethod(
             string MessageAfter,
             Indent Indent = null,
             [CallerMemberName] string CallingMethod = "",
-            params ArgPair[] ArgPairs)
+            params ArgPair[] ArgPairs
+            )
         {
             if (!DebugMethodRegistry.GetDoDebug(CallingMethod))
                 return Indent;
 
             string output = "";
-            if (!ArgPairs.IsNullOrEmpty())
-            {
-                List<string> joinableArgs = ArgPairs.ToList()
-                    ?.Where(ap => ap != ArgPair.Empty)
-                    ?.ToList()
-                    ?.ConvertAll(ap => ap.ToString())
-                    ?.ToList();
+            if (ProcessArgPairs(ArgPairs) is string processedArgPairs)
+                output += $"({processedArgPairs})";
 
-                if (!joinableArgs.IsNullOrEmpty())
-                    output += $"({joinableArgs?.SafeJoin()})";
-            }
             if (!MessageAfter.IsNullOrEmpty())
                 output += $" {MessageAfter}";
 
@@ -613,17 +668,9 @@ namespace UD_Bones_Folder.Mod.Logging
                 return Indent;
 
             string output = "";
-            if (!ArgPairs.IsNullOrEmpty())
-            {
-                List<string> joinableArgs = ArgPairs.ToList()
-                    ?.Where(ap => ap != ArgPair.Empty)
-                    ?.ToList()
-                    ?.ConvertAll(ap => ap.ToString())
-                    ?.ToList();
+            if (ProcessArgPairs(ArgPairs) is string processedArgPairs)
+                output += $"({processedArgPairs})";
 
-                if (!joinableArgs.IsNullOrEmpty())
-                    output += $"({joinableArgs?.SafeJoin()})";
-            }
             if (!MessageAfter.IsNullOrEmpty())
                 output += $" {MessageAfter}";
 
@@ -894,13 +941,18 @@ namespace UD_Bones_Folder.Mod.Logging
             => MethodBase?.DeclaringType?.GetTypeName(IncludeSuperTypes, IncludeNamespace)
             ;
 
-        public static bool IsSuperficiallyEquivalent<Tx, Ty>(this Tx X, Ty Y)
+        public static bool IsSuperficiallyEquivalent<Tx, Ty>(this Tx X, Ty Y, bool TypeStrict = true)
             where Tx : MethodBase
             where Ty : MethodBase
-            => X?.Name == Y?.Name
-            && Equals(X?.DeclaringType, Y?.DeclaringType)
-            && Equals(X?.DeclaringType?.Assembly, Y?.DeclaringType?.Assembly)
-            ;
+        {
+            if (X?.Name != Y?.Name)
+                return false;
+
+            if (!X.HasMatchingDeclaringType(Y, TypeStrict))
+                return false;
+
+            return Equals(X?.DeclaringType?.Assembly, Y?.DeclaringType?.Assembly);
+        }
 
         public static bool HasMatchingGenerics<Tx, Ty>(this Tx X, Ty Y)
             where Tx : MethodBase
@@ -933,6 +985,25 @@ namespace UD_Bones_Folder.Mod.Logging
             var yParams = Y.GetParameters();
 
             return xParams.ParametersMatch(yParams, TypeStrict);
+        }
+
+        public static bool HasMatchingDeclaringType<Tx, Ty>(this Tx X, Ty Y, bool TypeStrict = true)
+            where Tx : MethodBase
+            where Ty : MethodBase
+        {
+            var xType = X?.DeclaringType;
+            var yType = Y?.DeclaringType;
+
+            if (EitherNull(xType, yType, out bool areEqual))
+                return areEqual;
+
+            if (TypeStrict &&
+                xType != yType)
+                return false;
+
+            return xType.IsAssignableFrom(yType)
+                || yType.IsAssignableFrom(xType)
+                ;
         }
 
         #endregion

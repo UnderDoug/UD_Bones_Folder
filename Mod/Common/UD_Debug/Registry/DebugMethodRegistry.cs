@@ -209,36 +209,38 @@ namespace UD_Bones_Folder.Mod.Logging
 
                 if (!Instance.Contains(CallingMethod))
                 {
-                    // WarnOnce($"{nameof(DebugMethodRegistry)}.{nameof(Instance)} does not contain {CallingMethod}");
+                    WarnOnce($"{nameof(DebugMethodRegistry)}.{nameof(Instance)} does not contain {CallingMethod}");
                     return DoDebugSetting;
                 }
 
                 try
                 {
-                    if (!TryGetCallingTypeAndMethod(out _, out var callingMethodBase))
+                    if (!TryGetCallingTypeAndMethod(out var declaringType, out var callingMethodBase))
                     {
-                        // WarnOnce($"{nameof(DebugMethodRegistry)} {nameof(TryGetCallingTypeAndMethod)} for {CallingMethod} but failed");
+                        WarnOnce($"{nameof(DebugMethodRegistry)} {nameof(TryGetCallingTypeAndMethod)} for {CallingMethod}, but failed");
                         return DoDebugSetting;
                     }
 
+                    string fullMethodName = CallChain(declaringType.GetTypeName(IncludeSuperTypes: true), callingMethodBase.Name);
+
                     if (!Instance.TryGetValue(callingMethodBase, out bool? registryMethodValue, out bool? registryMethodGenericValue))
                     {
-                        // WarnOnce($"{nameof(DebugMethodRegistry)}.{nameof(Instance)}.{nameof(TryGetValue)} for {callingMethodBase.Name} but failed");
+                        WarnOnce($"{nameof(DebugMethodRegistry)}.{nameof(Instance)}.{nameof(TryGetValue)} for {fullMethodName}, but failed");
                         return DoDebugSetting;
                     }
 
                     if (registryMethodValue.GetValueOrDefault())
                     {
-                        // WarnOnce($"{nameof(DebugMethodRegistry)} got {nameof(registryMethodValue)} {registryMethodValue} for {callingMethodBase.Name}");
+                        WarnOnce($"{nameof(DebugMethodRegistry)} got {nameof(registryMethodValue)} {registryMethodValue} for {fullMethodName}");
                         return DoDebugSetting;
                     }
 
                     if (registryMethodGenericValue.GetValueOrDefault())
                     {
-                        // WarnOnce($"{nameof(DebugMethodRegistry)} got {nameof(registryMethodGenericValue)} {registryMethodGenericValue} for {callingMethodBase.Name}");
+                        WarnOnce($"{nameof(DebugMethodRegistry)} got {nameof(registryMethodGenericValue)} {registryMethodGenericValue} for {fullMethodName}");
                         return DoDebugSetting;
                     }
-                    // WarnOnce($"{nameof(DebugMethodRegistry)} got {nameof(registryMethodValue)} {registryMethodValue} for {callingMethodBase.Name}");
+                    WarnOnce($"{nameof(DebugMethodRegistry)} got {nameof(registryMethodValue)} {registryMethodValue} for {fullMethodName}");
                 }
                 catch (Exception x)
                 {

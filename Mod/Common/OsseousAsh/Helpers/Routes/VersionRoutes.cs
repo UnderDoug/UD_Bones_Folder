@@ -223,13 +223,18 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 RouteSet.SupportRoute(nameof(RouteSet.BonesSpec), WebMethods.GET, "bones/:BonesID/spec");
                 RouteSet.SupportRoute(nameof(RouteSet.BonesIDsMatchingSpec), WebMethods.GET, "bones/IDs/spec", Queryable: true);
 
-                RouteSet.SupportRoute(nameof(RouteSet.BonesStatSets), WebMethods.GET, "bones/:BonesID/stat-sets");
+                RouteSet.SupportRoute(nameof(RouteSet.BonesStatSets), WebMethods.GET, "bones/stat-sets");
+                RouteSet.SupportRoute(nameof(RouteSet.BonesStatSetsSimple), WebMethods.GET, "bones/stat-sets/simple");
+                RouteSet.SupportRoute(nameof(RouteSet.BonesStatSetsUser), WebMethods.GET, "bones/stat-sets/:UserID");
+
                 RouteSet.SupportRoute(nameof(RouteSet.BonesStatSet), WebMethods.GET, "bones/:BonesID/stat-sets");
+                RouteSet.SupportRoute(nameof(RouteSet.BonesStatSetSimple), WebMethods.GET, "bones/:BonesID/stat-sets/simple");
+                RouteSet.SupportRoute(nameof(RouteSet.BonesStatSetUser), WebMethods.GET, "bones/:BonesID/stat-sets/:UserID");
 
                 RouteSet.SupportRoute(nameof(RouteSet.UpdateBonesStats), WebMethods.PUT, "bones/:BonesID/stat-sets/:StatName");
 
                 RouteSet.SupportRoute(nameof(RouteSet.BonesModConfigs), WebMethods.GET, "bones/mod-configs");
-                RouteSet.SupportRoute(nameof(RouteSet.BonesModConfig), WebMethods.GET, "bones/:BonesID/mod-configs");
+                RouteSet.SupportRoute(nameof(RouteSet.BonesModConfig), WebMethods.GET, "bones/:BonesID/mod-config");
                 RouteSet.SupportRoute(nameof(RouteSet.BonesModConfigsMatchingSpec), WebMethods.GET, "bones/mod-configs/spec", Queryable: true);
 
                 // Report

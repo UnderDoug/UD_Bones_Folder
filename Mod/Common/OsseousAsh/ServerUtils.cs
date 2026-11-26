@@ -47,25 +47,6 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 });
         #endregion
 
-        public static Thread WebThread;
-        public static bool ThreadStarted;
-
-        private static SynchronizationContext _WebSynchronizationContext;
-        public static SynchronizationContext WebContext => _WebSynchronizationContext;
-
-        public static readonly object _PendingUploadCacheLock = new();
-        // [ThreadStatic]
-        public static Dictionary<string, Dictionary<string, PendingUpload>> PendingUploadCache = new();
-
-        public static readonly object _WebTasksLock = new();
-        public static Queue<PendingWebTask<ActionResult>> WebTasks = new();
-
-        public static readonly object _TasksLock = new();
-        public static Queue<Task> Tasks = new();
-
-        public static readonly object _ActionsLock = new();
-        public static Queue<Action> Actions = new();
-
         public static string RedCrossIndentLabel => $"{Const.NBSP}{Const.NBSP}{Const.CROSS.Colored("red")}{Const.NBSP}";
         public static string GreenDFIndentLabel => $"{Const.NBSP}{Const.NBSP}{Const.DF.Colored("green")}{Const.NBSP}";
         public static string GreenTickIndentLabel => $"{Const.NBSP}{Const.NBSP}{Const.TICK.Colored("green")}{Const.NBSP}";
@@ -102,6 +83,14 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             => AllEnabledHosts()
             ;
 
+        #region Web Thread
+
+        /*public static Thread WebThread;
+        public static bool ThreadStarted;
+
+        private static SynchronizationContext _WebSynchronizationContext;
+        public static SynchronizationContext WebContext => _WebSynchronizationContext;
+
         [ModSensitiveCacheInit]
         public static Thread StartWebThread()
         {
@@ -127,54 +116,9 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 SynchronizationContext.SetSynchronizationContext(synchronizationContext);
                 _WebSynchronizationContext = synchronizationContext;
 
-                bool skipActions = false;
                 while (true)
                 {
                     // Something?
-
-                    if (!skipActions)
-                    {
-                        skipActions = true;
-                        bool processWebAction = false;
-
-                        PendingWebTask<ActionResult> action = null;
-                        lock (_WebTasksLock)
-                        {
-                            WebTasks ??= new();
-                            processWebAction = WebTasks.TryDequeue(out action);
-                        }
-
-                        if (processWebAction)
-                        {
-                            await action.CompleteAsync();
-                            continue;
-                        }
-                    }
-                    skipActions = false;
-
-                    bool processTask = false;
-
-                    Task task = null;
-                    lock (_TasksLock)
-                    {
-                        Tasks ??= new();
-                        processTask = Tasks.TryDequeue(out task);
-                    }
-
-                    if (processTask)
-                    {
-                        await task;
-                        continue;
-                    }
-
-                    lock (_ActionsLock)
-                    {
-                        Actions ??= new();
-                        if (Actions.TryDequeue(out var action))
-                        {
-                            action?.Invoke();
-                        }
-                    }
                 }
             }
             catch (ThreadInterruptedException)
@@ -192,19 +136,21 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             foreach ((var _, var pendingUploadCache) in PendingUploadCache.IteratorSafe())
                 foreach ((var _, var pendingUpload) in pendingUploadCache)
                     pendingUpload.Dispose();
-        }
+        }*/
+
+        #endregion
 
         [ModSensitiveCacheInit]
         public static void EnsureHosts()
         {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(Indent: indent[1]);
+
             if (!VersionRoutes.Init)
                 VersionRoutes.InitializeRoutes();
 
             _ = Hosts;
             Hosts?.BuildHosts(Ping: true);
-
-            using var indent = new Indent();
-            Debug.LogTypeMethod(Indent: indent[1]);
 
             Debug.Log($"Test-Serializing {nameof(Host)}s...", Indent: indent[2]);
             foreach (var hostSet in Hosts)
@@ -545,8 +491,9 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 }
                 Debug.CheckYeh(catchFlag, Indent: indent[2]);
 
+                using var bonesRecord = BonesRecord.Get(BonesInfo);
                 catchFlag = "UploadBonesAsync";
-                if (await UploadBonesAsync(BonesInfo.JSON, bonesSavGz) is not List<ResponseInfo> responseInfos)
+                if (await UploadBonesAsync(bonesRecord, bonesSavGz) is not List<ResponseInfo> responseInfos)
                 {
                     Debug.CheckNah(catchFlag, Indent: indent[1]);
                     await UIUtils.ShowBummerAsync($"Something whent wrong, {Grammar.MakePossessive(BonesInfo.Name.StartReplace().ToString())} bones failed to upload.");
@@ -616,69 +563,72 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 using var bonesSavGz = await BonesInfo.LoadBonesSavGzAsync();
                 Debug.CheckYeh(catchFlag, Indent: indent[2]);
 
-                catchFlag = "preferredSources.SaveBones";
-                var results = preferredSources.SaveBones(BonesInfo.JSON, bonesSavGz);
-                Debug.CheckYeh(catchFlag, Indent: indent[2]);
-
-                catchFlag = "results.IsNullOrEmpty";
-                if (results.IsNullOrEmpty())
+                catchFlag = "preferredSources.SaveBonesAsync";
+                using (var bonesRecord = BonesRecord.Get(BonesInfo))
                 {
-                    Debug.CheckNah(catchFlag, Indent: indent[1]);
-                    await UIUtils.ShowBummerAsync($"Something whent wrong, {BonesInfo.Name.StartReplace()} bones appears to be missing save data.");
-                    return UIUtils.CascadableResult.Continue;
-                }
-                Debug.CheckYeh(catchFlag, Indent: indent[2]);
+                    var results = await preferredSources.SaveBonesAsync(bonesRecord, bonesSavGz);
+                    Debug.CheckYeh(catchFlag, Indent: indent[2]);
 
-                catchFlag = "BonesInfo.BonesSources.AddDistinct";
-                foreach ((var bonesSource, var result) in results)
-                    if (result)
-                        BonesInfo.BonesSources.AddDistinct(bonesSource);
-                Debug.CheckYeh(catchFlag, Indent: indent[2]);
-
-                catchFlag = "successString";
-                var successString = results.Aggregate(
-                    seed: (string)null,
-                    func: (a, n) =>
+                    catchFlag = "results.IsNullOrEmpty";
+                    if (results.IsNullOrEmpty())
                     {
-                        if (!n.Value)
-                            return a;
+                        Debug.CheckNah(catchFlag, Indent: indent[1]);
+                        await UIUtils.ShowBummerAsync($"Something whent wrong, {BonesInfo.Name.StartReplace()} bones appears to be missing save data.");
+                        return UIUtils.CascadableResult.Continue;
+                    }
+                    Debug.CheckYeh(catchFlag, Indent: indent[2]);
 
-                        if (!a.IsNullOrEmpty())
-                            a += "\n";
+                    catchFlag = "BonesInfo.BonesSources.AddDistinct";
+                    foreach ((var bonesSource, var result) in results)
+                        if (result)
+                            BonesInfo.BonesSources.AddDistinct(bonesSource);
+                    Debug.CheckYeh(catchFlag, Indent: indent[2]);
 
-                        string extraInfo = n.Value.Type < ActionResult.ResultType.Success
-                        ? $" ({n.Value})"
-                        : null
-                        ;
+                    catchFlag = "successString";
+                    var successString = results.Aggregate(
+                        seed: (string)null,
+                        func: (a, n) =>
+                        {
+                            if (!n.Value)
+                                return a;
 
-                        return a + $"{GreenTickIndentLabel}{n.Key?.DisplayName ?? "MISSING_SOURCE"}{extraInfo}";
-                    });
-                Debug.CheckYeh(catchFlag, Indent: indent[2]);
+                            if (!a.IsNullOrEmpty())
+                                a += "\n";
 
-                catchFlag = "failureString";
-                var failureString = results.Aggregate(
-                    seed: (string)null,
-                    func: (a, n) =>
+                            string extraInfo = n.Value.Type < ActionResult.ResultType.Success
+                            ? $" ({n.Value})"
+                            : null
+                            ;
+
+                            return a + $"{GreenTickIndentLabel}{n.Key?.DisplayName ?? "MISSING_SOURCE"}{extraInfo}";
+                        });
+                    Debug.CheckYeh(catchFlag, Indent: indent[2]);
+
+                    catchFlag = "failureString";
+                    var failureString = results.Aggregate(
+                        seed: (string)null,
+                        func: (a, n) =>
+                        {
+                            if (n.Value)
+                                return a;
+
+                            if (!a.IsNullOrEmpty())
+                                a += "\n";
+                            return a + $"{RedCrossIndentLabel}{n.Key?.DisplayName ?? "MISSING_SOURCE"} ({n.Value})";
+                        });
+                    Debug.CheckYeh(catchFlag, Indent: indent[2]);
+                    
+                    catchFlag = "Popup.NewPopupMessageAsync => successString";
+                    await Popup.NewPopupMessageAsync($"Downloaded {BonesInfo.Name.StartReplace()} to:\n{successString}");
+                    if (!failureString.IsNullOrEmpty())
                     {
-                        if (n.Value)
-                            return a;
-
-                        if (!a.IsNullOrEmpty())
-                            a += "\n";
-                        return a + $"{RedCrossIndentLabel}{n.Key?.DisplayName ?? "MISSING_SOURCE"} ({n.Value})";
-                    });
-                Debug.CheckYeh(catchFlag, Indent: indent[2]);
-
-                catchFlag = "Popup.NewPopupMessageAsync => successString";
-                await Popup.NewPopupMessageAsync($"Downloaded {BonesInfo.Name.StartReplace()} to:\n{successString}");
-                if (!failureString.IsNullOrEmpty())
-                {
-                    catchFlag = "UIUtils.ShowBummerAsync => failureString";
-                    Debug.YehNah(catchFlag, Indent: indent[2]);
-                    await UIUtils.ShowBummerAsync($"Failed to downloaded {BonesInfo.Name.StartReplace()} to:\n{failureString}");
+                        catchFlag = "UIUtils.ShowBummerAsync => failureString";
+                        Debug.YehNah(catchFlag, Indent: indent[2]);
+                        await UIUtils.ShowBummerAsync($"Failed to downloaded {BonesInfo.Name.StartReplace()} to:\n{failureString}");
+                    }
+                    Debug.CheckYeh(catchFlag, Indent: indent[2]);
                 }
-                Debug.CheckYeh(catchFlag, Indent: indent[2]);
-
+                
                 Debug.CheckYeh($"{nameof(ManageBonesDownloadAsync)} => {UIUtils.CascadableResult.Continue}", Indent: indent[1]);
                 return UIUtils.CascadableResult.Continue;
             }
@@ -692,7 +642,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
         [RegisterAsyncMethodForDebug(true)]
         public static async Task<List<ResponseInfo>> UploadBonesAsync(
-            SaveBonesJSON BonesJSON,
+            BonesRecord BonesRecord,
             BonesSavGz BonesSavGz
             )
         {
@@ -701,17 +651,17 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 Indent: indent[1],
                 ArgPairs: new Debug.ArgPair[]
                 {
-                    Debug.Arg(nameof(BonesJSON), BonesJSON.GetNullString()),
+                    Debug.Arg(nameof(BonesRecord), BonesRecord.GetNullString()),
                     Debug.Arg(nameof(BonesSavGz), BonesSavGz.GetNullString()),
                 });
 
-            var originalContext = The.CurrentContext;
+            // var originalContext = The.CurrentContext;
             try
             {
-                await WebContext;
+                // await WebContext;
 
                 Debug.Log($"Getting hostsWithoutThisBones...", Indent: indent[2]);
-                var hostsWithoutThisBones = AllEnabledHosts(h => !h.HasPending(BonesJSON.ID) && !h.HasBones(BonesJSON.ID));
+                var hostsWithoutThisBones = AllEnabledHosts(h => !h.HasPending(BonesRecord.BonesID) && !h.HasBones(BonesRecord.BonesID));
 
                 Debug.Log($"await BonesSources.SelectBonesSourcesAsync...", Indent: indent[2]);
                 using var hostSources = await BonesSources.SelectBonesSourcesFromPoolAsync(hostsWithoutThisBones, true, false, "Upload");
@@ -726,7 +676,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 if (hostSources.Count < 1)
                 {
                     Debug.CheckNah($"{nameof(hostSources)} is empty", Indent: indent[2]);
-                    Popup.NewPopupMessageAsync($"Upload of {BonesJSON.Name}'s bones cancelled!", PopupMessage.AcceptButton).WaitResult();
+                    Popup.NewPopupMessageAsync($"Upload of {BonesRecord.SaveBonesJSON.Name}'s bones cancelled!", PopupMessage.AcceptButton).WaitResult();
                     return null;
                 }
                 Debug.CheckYeh($"{nameof(hostSources)} not empty", Indent: indent[2]);
@@ -738,7 +688,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                     ResponseInfo responseInfo = default;
                     try
                     {
-                        bool saved = await host.SaveBonesAsync(BonesJSON, BonesSavGz, ri => responseInfo = ri);
+                        bool saved = await host.SaveBonesAsync(BonesRecord, BonesSavGz, ri => responseInfo = ri);
                         /*bool saved = false;
                         responseInfo = await Task.Run(() =>
                         {
@@ -761,35 +711,35 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             }
             catch (Exception x)
             {
-                Utils.Error($"{nameof(UploadBones)} failed to upload Bones with BonesID {BonesJSON?.ID ?? "NO_BONES_ID"}", x);
+                Utils.Error($"{nameof(UploadBones)} failed to upload Bones with BonesID {BonesRecord?.BonesID ?? "NO_BONES_ID"}", x);
                 return null;
             }
             finally
             {
-                await originalContext;
+                // await originalContext;
             }
         }
 
         public static async Task<bool> TryUploadBonesAsync(
-            SaveBonesJSON BonesJSON,
+            BonesRecord BonesRecord,
             BonesSavGz BonesSavGz
             )
-            => (await UploadBonesAsync(BonesJSON, BonesSavGz)) is List<ResponseInfo> responseInfos
+            => (await UploadBonesAsync(BonesRecord, BonesSavGz)) is List<ResponseInfo> responseInfos
             && responseInfos.Any(ri => ri.Success)
             ;
 
         public static List<ResponseInfo> UploadBones(
-            SaveBonesJSON BonesJSON,
+            BonesRecord BonesRecord,
             BonesSavGz BonesSavGz
             )
-            => UploadBonesAsync(BonesJSON, BonesSavGz).WaitResult()
+            => UploadBonesAsync(BonesRecord, BonesSavGz).WaitResult()
             ;
 
         public static bool TryUploadBones(
-            SaveBonesJSON BonesJSON,
+            BonesRecord BonesRecord,
             BonesSavGz BonesSavGz
             )
-            => TryUploadBonesAsync(BonesJSON, BonesSavGz).WaitResult()
+            => TryUploadBonesAsync(BonesRecord, BonesSavGz).WaitResult()
             ;
 
         public static async Task<bool> TryReportBonesAsync(
@@ -1114,46 +1064,6 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 IntroIcon: Report.ReportBonesIcon,
                 OnBackCallback: () => Task.Run(() => Report.ReportTypes.None),
                 OnEscapeCallback: () => Task.Run(() => Report.ReportTypes.None));
-        }
-
-        public static BonesRecord GetBonesRecord(this SaveBonesInfo BonesInfo)
-        {
-            var bonesJSON = BonesInfo.JSON.CloneForUpload(
-                out var bonesSpec,
-                out var bonesStats,
-                out var modConfig
-                );
-
-            return new BonesRecord
-            {
-                UserID = Configuration.Instance.ID,
-                BonesID = BonesInfo.BonesID,
-                SaveBonesJSON = bonesJSON,
-                BonesSpec = bonesSpec,
-                BonesStats = bonesStats,
-                ModConfig = modConfig,
-                Size = (int)bonesJSON.Size,
-            };
-        }
-
-        public static BonesRecord GetBonesRecord(this SaveBonesJSON BonesJSON)
-        {
-            var bonesJSON = BonesJSON.CloneForUpload(
-                out var bonesSpec,
-                out var bonesStats,
-                out var modConfig
-                );
-
-            return new BonesRecord
-            {
-                UserID = Configuration.Instance.ID,
-                BonesID = BonesJSON.BonesID,
-                SaveBonesJSON = bonesJSON,
-                BonesSpec = bonesSpec,
-                BonesStats = bonesStats,
-                ModConfig = modConfig,
-                Size = (int)bonesJSON.Size,
-            };
         }
 
         public static string DisplayString(this HttpStatusCode StatusCode)

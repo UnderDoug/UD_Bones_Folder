@@ -10,38 +10,52 @@ using XRL.World;
 
 namespace UD_Bones_Folder.Mod
 {
-    public class LunarParty : IDisposable
+    public class LunarParty : BasePooled<LunarParty>
     {
-        public GameObject LunarRegent;
+        #region Pooled Getters
 
-        public CoalescibleSet<GameObject> LunarCourtiers;
+        public static LunarParty Get(LunarPartyIDs CachedLunarPartyIDs)
+        {
+            if (!CachedLunarPartyIDs.TryPullCachedLunarParty(out var lunarRegent, out var lunarCourtiers))
+                throw new ArgumentException("LunarRegent was not found in cache", nameof(CachedLunarPartyIDs));
+
+            return Get(lunarRegent, lunarCourtiers);
+        }
+
+        public static LunarParty Get(GameObject LunarRegent, IEnumerable<GameObject> LunarCourtiers)
+        {
+            if (LunarRegent == null)
+                return null;
+
+            var lunarParty = Get();
+
+            lunarParty.LunarRegent = LunarRegent;
+            lunarParty.LunarCourtiers.Clear();
+            lunarParty.LunarCourtiers.AddRange(LunarCourtiers.IteratorSafe());
+
+            return lunarParty;
+        }
+
+        #endregion
+
+        public GameObject LunarRegent;
+        public readonly CoalescibleSet<GameObject> LunarCourtiers = new();
 
         public LunarParty()
+            : base()
         { }
-
-        public LunarParty(LunarPartyIDs CachedLunarPartyIDs)
-            : this()
-        {
-            if (!CachedLunarPartyIDs.TryPullCachedLunarParty(out LunarRegent, out LunarCourtiers))
-                throw new ArgumentException("LunarRegent was not found in cache", nameof(CachedLunarPartyIDs));
-        }
 
         public static LunarParty UncacheLunarParty(LunarPartyIDs CachedLunarPartyIDs)
             => CachedLunarPartyIDs.TryPullCachedLunarParty(out GameObject lunarRegent, out CoalescibleSet<GameObject> lunarCourtiers)
-            ? new LunarParty
-            {
-                LunarRegent = lunarRegent,
-                LunarCourtiers = lunarCourtiers,
-            }
+            ? Get(lunarRegent, lunarCourtiers)
             : null
             ;
 
         public LunarPartyIDs CacheLunarParty()
             => LunarRegent != null
-            ? new LunarPartyIDs
-            {
-                LunarRegent = The.ZoneManager.CacheObject(LunarRegent, cacheTwiceOk: true, replaceIfAlreadyCached: true),
-                LunarCourtiers = !LunarCourtiers.IsNullOrEmpty()
+            ? LunarPartyIDs.Get(
+                LunarRegent: The.ZoneManager.CacheObject(LunarRegent, cacheTwiceOk: true, replaceIfAlreadyCached: true),
+                LunarCourtiers: !LunarCourtiers.IsNullOrEmpty()
                     ? LunarCourtiers.Aggregate(
                         seed: new StringSet(),
                         func: delegate (StringSet a, GameObject n)
@@ -49,8 +63,8 @@ namespace UD_Bones_Folder.Mod
                             a.Add(The.ZoneManager.CacheObject(n, cacheTwiceOk: true, replaceIfAlreadyCached: true));
                             return a;
                         })
-                    : null,
-            }
+                    : null
+                )
             : null
             ;
 
@@ -69,16 +83,16 @@ namespace UD_Bones_Folder.Mod
 
         public LunarPartyIDs CacheLunarCourtiers()
             => !LunarCourtiers.IsNullOrEmpty()
-            ? new LunarPartyIDs
-            {
-                LunarCourtiers = LunarCourtiers.Aggregate(
+            ? LunarPartyIDs.Get(
+                LunarRegent: null,
+                LunarCourtiers: LunarCourtiers.Aggregate(
                     seed: new StringSet(),
                     func: delegate (StringSet a, GameObject n)
                     {
                         a.Add(The.ZoneManager.CacheObject(n, cacheTwiceOk: true, replaceIfAlreadyCached: true));
                         return a;
-                    }),
-            }
+                    })
+                )
             : null
             ;
 
@@ -96,16 +110,16 @@ namespace UD_Bones_Folder.Mod
             )
         {
             LunarRegent?.Obliterate(Reason, Silent, ThirdPersonReason);
-            foreach (var lunarCourtier in LunarCourtiers.IteratorSafe())
+            foreach (var lunarCourtier in LunarCourtiers)
                 lunarCourtier?.Obliterate(Reason, Silent, ThirdPersonReason);
-            LunarCourtiers?.Clear();
+            LunarCourtiers.Clear();
             Dispose();
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
             LunarRegent = null;
-            LunarCourtiers = null;
+            LunarCourtiers.Clear();
         }
     }
 }

@@ -12,11 +12,12 @@ using Newtonsoft.Json.Linq;
 using UD_Bones_Folder.Mod.Serialization;
 using UD_Bones_Folder.Mod.Logging;
 using HarmonyLib;
+using System.Collections.Concurrent;
 
 namespace UD_Bones_Folder.Mod.OsseousAsh
 {
     [HasRegisterMethodForDebug]
-    public class PendingUpload : IDisposable
+    public class PendingUpload : IPooled<PendingUpload>
     {
         #region Debug Registration
         /*[RegistersMethodsForDebug]
@@ -47,6 +48,139 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 new MethodRegistryEntry(DebugMethodRegistry.GetAsyncMethod(typeof(PendingUpload), nameof(TryUploadSavGzAsync)), true)
             );
         }
+        #endregion
+        #region Pooled
+
+        protected static ConcurrentBag<PendingUpload> UnusedPool => IPooled<PendingUpload>.UnusedPool;
+
+        protected bool Pooled;
+
+        bool IPooled.Pooled { get => Pooled; set => Pooled = value; }
+
+        public static PendingUpload Get()
+        {
+            lock (UnusedPool)
+            {
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse();
+            }
+        }
+
+        protected PendingUpload Reuse()
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics()} not in pool");
+
+            Pooled = false;
+            return this;
+        }
+        
+        [RegisterMethodForDebug]
+        public void OnDispose()
+        {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(indent[1]);
+
+            if (ParentHost != null)
+                lock (ParentHost._PendingUploadsLock)
+                    ParentHost?.PendingUploads?.Remove(BonesID);
+
+            ParentHost = null;
+
+            BonesID = null;
+
+            BonesRecord?.Dispose();
+            BonesRecord = null;
+            Token = default;
+            RecordUploadTime = default;
+            UploadAttempts = 0;
+            RecordUploaded = false;
+
+            BonesSavGz?.Dispose();
+            BonesSavGz = null;
+
+            Timer?.Dispose();
+            Timer = null;
+
+            Success = false;
+            ForceDispose = false;
+
+            Response = default;
+        }
+
+        [RegisterMethodForDebug]
+        public bool CheckDispose()
+        {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(
+                Indent: indent[1],
+                ArgPairs: new Debug.ArgPair[]
+                {
+                    Debug.Arg(nameof(Success), Success),
+                    Debug.Arg(nameof(ForceDispose), ForceDispose),
+                });
+
+            if (!Success
+                && !ForceDispose)
+                return TryUploadAsync(ForceDispose: true).WaitResult();
+
+            OnDispose();
+            return true;
+        }
+
+        public virtual void Dispose()
+        {
+            if (!CheckDispose())
+                return;
+
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+
+        #region Pooled Getters
+
+        public static PendingUpload Get(
+            Host ParentHost,
+            string BonesID,
+            BonesRecord BonesRecord,
+            BonesSavGz BonesSavGz,
+            bool Clone = true
+            )
+        {
+            var pendingUpload = Get();
+
+            pendingUpload.ParentHost = ParentHost;
+            pendingUpload.BonesID = BonesID;
+            pendingUpload.BonesRecord = Clone ? BonesRecord.Get(BonesRecord) : BonesRecord;
+            pendingUpload.BonesSavGz = Clone ? BonesSavGz.Clone() : BonesSavGz;
+
+            return pendingUpload;
+        }
+
+        public static PendingUpload Get(PendingUpload Source)
+        {
+            var pendingUpload = Get();
+            pendingUpload.ParentHost = Source.ParentHost;
+            pendingUpload.BonesID = Source.BonesID;
+            pendingUpload.BonesRecord = BonesRecord.Get(Source.BonesRecord);
+            pendingUpload.Token = Source.Token;
+            pendingUpload.RecordUploadTime = Source.RecordUploadTime;
+            pendingUpload.UploadAttempts = Source.UploadAttempts;
+            pendingUpload.RecordUploaded = Source.RecordUploaded;
+            pendingUpload.BonesSavGz = Source.BonesSavGz.Clone();
+            pendingUpload.Success = Source.Success;
+            pendingUpload.ForceDispose = Source.ForceDispose;
+            pendingUpload.Response = Source.Response;
+            return pendingUpload;
+        }
+
+        #endregion
         #endregion
 
         public static int MaxFileSizeInBytes => 1000 * 1000 * 4;
@@ -118,11 +252,9 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                     Debug.Arg(nameof(Silent), Silent),
                 });
 
-            Response = new ResponseInfo
-            {
-                Host = ParentHost,
-                Success = true,
-            };
+            Response = ResponseInfo.Get(
+                Host: ParentHost,
+                Success: true);
 
             if (ParentHost == null)
             {
@@ -316,12 +448,10 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                         Debug.Arg(nameof(RecordUploaded), RecordUploaded)
                     });
 
-                Response = new ResponseInfo
-                {
-                    Host = ParentHost,
-                    Success = true,
-                    Message = $"{nameof(BonesRecord)} Already Uploaded"
-                };
+                Response = ResponseInfo.Get(
+                    Host: ParentHost,
+                    Success: true,
+                    Message: $"{nameof(BonesRecord)} Already Uploaded");
 
                 ResponseCallback?.Invoke(Response);
                 Debug.YehNah($"{nameof(TryUploadRecordAsync)}: {Response.Message ?? "NO_MESSAGE"}", Response.Success, Indent: indent[2]);
@@ -385,12 +515,10 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                         Debug.Arg(nameof(Success), Success)
                     });
 
-                Response = new ResponseInfo
-                {
-                    Host = ParentHost,
-                    Success = true,
-                    Message = $"{nameof(BonesSavGz)} Already Uploaded"
-                };
+                Response = ResponseInfo.Get(
+                    Host: ParentHost,
+                    Success: true,
+                    Message: $"{nameof(BonesSavGz)} Already Uploaded");
 
                 ResponseCallback?.Invoke(Response);
                 Debug.YehNah($"{thisMethod}: {Response.Message ?? "NO_MESSAGE"}", Response.Success, Indent: indent[2]);
@@ -544,12 +672,10 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
         public async Task<ResponseInfo> PostBonesInfoAsync([CallerMemberName] string CallingMethod = "")
         {
-            var responseInfo = new ResponseInfo
-            {
-                Host = ParentHost,
-                Success = false,
-                StatusCode = HttpStatusCode.InternalServerError,
-            };
+            var responseInfo = ResponseInfo.Get(
+                Host: ParentHost,
+                StatusCode: HttpStatusCode.InternalServerError,
+                Success: false);
 
             if (ParentHost.CreatePostBonesInfoRequest(this, out string uRI) is not HttpWebRequest httpReq)
                 return responseInfo;
@@ -613,12 +739,10 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
         public async Task<ResponseInfo> PutBonesSavGzAsync([CallerMemberName] string CallingMethod = "")
         {
-            var responseInfo = new ResponseInfo
-            {
-                Host = ParentHost,
-                Success = false,
-                WantTimer = !HasTimer(),
-            };
+            var responseInfo = ResponseInfo.Get(
+                Host: ParentHost,
+                Success: false,
+                WantTimer: !HasTimer());
 
             if (ParentHost.CreatePutBonesSavGzRequest(this, out string uRI) is not HttpWebRequest httpReq)
                 return responseInfo;
@@ -709,58 +833,6 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 responseInfo.Success = false;
                 responseInfo.Message ??= $"Caught {x.GetType().ToStringWithGenerics()} during response from {ToString()}";
             }            return responseInfo;
-        }
-
-        [RegisterMethodForDebug]
-        protected void DisposeInternal()
-        {
-            using var indent = new Indent();
-            Debug.LogTypeMethod(indent[1]);
-
-            if (ParentHost != null)
-                lock (ParentHost._PendingUploadsLock)
-                    ParentHost?.PendingUploads?.Remove(BonesID);
-
-            ParentHost = null;
-
-            BonesID = null;
-
-            BonesRecord?.Dispose();
-            BonesRecord = null;
-            Token = default;
-            RecordUploadTime = default;
-            UploadAttempts = 0;
-            RecordUploaded = false;
-
-            BonesSavGz?.Dispose();
-            BonesSavGz = null;
-
-            Timer?.Dispose();
-            Timer = null;
-
-            Success = false;
-            ForceDispose = false;
-
-            Response = default;
-        }
-
-        [RegisterMethodForDebug]
-        public void Dispose()
-        {
-            using var indent = new Indent();
-            Debug.LogTypeMethod(
-                Indent: indent[1],
-                ArgPairs: new Debug.ArgPair[]
-                {
-                    Debug.Arg(nameof(Success), Success),
-                    Debug.Arg(nameof(ForceDispose), ForceDispose),
-                });
-
-            if (Success
-                || ForceDispose)
-                DisposeInternal();
-            else
-                TryUploadAsync(ForceDispose: true).Wait();
         }
     }
 }

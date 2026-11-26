@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 using ConsoleLib.Console;
@@ -47,18 +49,6 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 .WaitResult()
             ;
 
-        public abstract Task<BonesStats> LoadStatsAsync(string BonesID);
-        public virtual BonesStats LoadStats(string BonesID)
-            => LoadStatsAsync(BonesID)
-                .WaitResult()
-            ;
-
-        public abstract Task<BonesSavGz> LoadSavGzAsync(string BonesID);
-        public virtual BonesSavGz LoadSavGz(string BonesID)
-            => LoadSavGzAsync(BonesID)
-                .WaitResult()
-            ;
-
         public abstract Task<BonesSpec> LoadSpecAsync(string BonesID);
         public virtual BonesSpec LoadSpec(string BonesID)
             => LoadSpecAsync(BonesID)
@@ -71,6 +61,18 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 .WaitResult()
             ;
 
+        public abstract Task<BonesStats> LoadStatsAsync(string BonesID);
+        public virtual BonesStats LoadStats(string BonesID)
+            => LoadStatsAsync(BonesID)
+                .WaitResult()
+            ;
+
+        public abstract Task<BonesSavGz> LoadSavGzAsync(string BonesID);
+        public virtual BonesSavGz LoadSavGz(string BonesID)
+            => LoadSavGzAsync(BonesID)
+                .WaitResult()
+            ;
+
         #endregion
         #region Save/Update
 
@@ -80,9 +82,9 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 .WaitResult()
             ;
 
-        public abstract Task<ActionResult> SaveInfoAsync(SaveBonesJSON BonesJSON);
-        public virtual ActionResult SaveInfo(SaveBonesJSON BonesJSON)
-            => SaveInfoAsync(BonesJSON)
+        public abstract Task<ActionResult> SaveInfoAsync(BonesRecord BonesRecord);
+        public virtual ActionResult SaveInfo(BonesRecord BonesRecord)
+            => SaveInfoAsync(BonesRecord)
                 .WaitResult()
             ;
 
@@ -92,17 +94,54 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 .WaitResult()
             ;
 
-        public virtual async Task<ActionResult> SaveBonesAsync(SaveBonesJSON BonesJSON, BonesSavGz BonesSavGz)
+        public virtual async Task<ActionResult> SaveBonesAsync(BonesRecord BonesRecord, BonesSavGz BonesSavGz)
         {
-            var infoResult = await SaveInfoAsync(BonesJSON);
-            if (!infoResult)
-                return infoResult;
+            var result = ActionResult.GetFailed();
+            try
+            {
+                using var writeBatch = PooledBatch<ActionResult>.GetWith(SaveInfoAsync(BonesRecord), SaveSavGzAsync(BonesSavGz));
+                try
+                {
+                    var batchResults = await writeBatch;
 
-            return infoResult.MergeWith(await SaveSavGzAsync(BonesSavGz));
+                    if (batchResults.All(r => r.Succeeded || r.Result.Type > ActionResult.ResultType.CompletedWithWarnings))
+                        return result
+                            .SetMessage($"Bones written")
+                            .SetSuccess();
+
+                    result.SetCompletedWithWarnings();
+                    foreach ((int index, var batchResult) in batchResults.Index())
+                    {
+                        if (!batchResult.Failed)
+                            result.MergeWith(batchResult.Result);
+                        else
+                            result.AppendMessage($"entry {index} failed due to {batchResult.Exception?.GetType().ToStringWithGenerics() ?? "MISSING_EXCEPTION"}")
+                                .SetFailed();
+                    }
+
+                    return result;
+                }
+                catch (Exception x)
+                {
+                    Utils.Warn($"{nameof(writeBatch)} failed", x);
+                }
+            }
+            catch (ThreadInterruptedException x)
+            {
+                string warning = $"Failed saving Bones for {{{BonesRecord?.BonesID ?? BonesSavGz?.ID ?? "MISSING_ID"}}}";
+                Utils.Warn(warning, x);
+                result = result.SetCaught(x).AppendMessage(warning);
+            }
+            catch (Exception x)
+            {
+                Utils.Warn(x);
+                result.SetCaught(x);
+            }
+            return result;
         }
 
-        public virtual ActionResult SaveBones(SaveBonesJSON BonesJSON, BonesSavGz BonesSavGz)
-            => SaveBonesAsync(BonesJSON, BonesSavGz)
+        public virtual ActionResult SaveBones(BonesRecord BonesRecord, BonesSavGz BonesSavGz)
+            => SaveBonesAsync(BonesRecord, BonesSavGz)
                 .WaitResult()
             ;
 

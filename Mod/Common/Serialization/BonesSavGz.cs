@@ -7,13 +7,59 @@ using MemoryStream = System.IO.MemoryStream;
 
 using UD_Bones_Folder.Mod.BonesSystem;
 using UD_Bones_Folder.Mod.Logging;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 
 namespace UD_Bones_Folder.Mod.Serialization
 {
     [HasRegisterMethodForDebug]
-    public class BonesSavGz : IBonesFileElement, IDisposable
+    public class BonesSavGz : BasePooled<BonesSavGz>, IBonesFile<BonesSavGz>, IDisposable
     {
-        public string BonesID { get; set; }
+        #region Pooled Getters
+
+        public static BonesSavGz Get(string ID)
+        {
+            var bonesSavGz = Get();
+            bonesSavGz.ID = ID;
+            return bonesSavGz;
+        }
+
+        public static BonesSavGz Get(string ID, MemoryStream Stream)
+        {
+            var bonesSavGz = Get(ID);
+            bonesSavGz.Stream = Stream;
+            return bonesSavGz;
+        }
+
+        public static BonesSavGz Get(string ID, Stream Stream)
+        {
+            var bonesSavGz = Get(ID);
+            Stream.CopyToAsync(bonesSavGz.Stream).Wait();
+            Stream.Close();
+            return bonesSavGz;
+        }
+
+        public static BonesSavGz Get(string ID, byte[] Data)
+        {
+            var bonesSavGz = Get(ID);
+            bonesSavGz.Data = Data;
+            return bonesSavGz;
+        }
+
+        public static async Task<BonesSavGz> GetAsync(string ID, string FilePath)
+            => await Platform.IO.File.ExistsAsync(FilePath)
+            ? Get(ID, await Platform.IO.File.OpenReadAsync(FilePath))
+            : null
+            ;
+
+        #endregion
+
+        public string FileName => BonesManager.SavGzName;
+        public string Extension => BonesManager.SavGzExt;
+
+        public string FileNameBak => $"{FileName}.bak";
+
+        public string ID { get; set; }
 
         /// <summary>
         /// Intended for reading a bones file.
@@ -41,33 +87,16 @@ namespace UD_Bones_Folder.Mod.Serialization
             : base()
         { }
 
-        public BonesSavGz(string BonesID, MemoryStream Stream)
-            : this()
+        public BonesSavGz SetID(string ID)
         {
-            this.BonesID = BonesID;
-            this.Stream = Stream;
-        }
-
-        public BonesSavGz(string BonesID, Stream Stream)
-            : this()
-        {
-            this.BonesID = BonesID;
-            this.Stream = new();
-            Stream.CopyToAsync(this.Stream).Wait();
-            Stream.Close();
-        }
-
-        public BonesSavGz(string BonesID, byte[] Data)
-            : this()
-        {
-            this.BonesID = BonesID;
-            this.Data = Data;
+            this.ID = ID;
+            return this;
         }
 
         public BonesSavGz CopyTo(BonesSavGz Other)
         {
-            Other ??= new();
-            Other.BonesID = BonesID;
+            Other ??= Get();
+            Other.ID = ID;
             if (Stream != null)
             {
                 Other.Stream = new MemoryStream((int)Stream.Length);
@@ -82,9 +111,8 @@ namespace UD_Bones_Folder.Mod.Serialization
         }
 
         public BonesSavGz Clone()
-            => CopyTo(new BonesSavGz())
+            => CopyTo(Get())
             ;
-
 
         [RegisterMethodForDebug(true)]
         public BonesSavGz EnsureSavable()
@@ -166,6 +194,10 @@ namespace UD_Bones_Folder.Mod.Serialization
             }
         }
 
+        public async Task WriteToFileAsync(string FilePath)
+            => await Platform.IO.File.WriteAllBytesAsync(FilePath, Data)
+            ;
+
         protected void DisposeStream(bool Clear = false)
         {
             Stream?.Close();
@@ -184,16 +216,23 @@ namespace UD_Bones_Folder.Mod.Serialization
             Data = null;
         }
 
-        public void Dispose(bool Clear)
+        public void OnDispose(bool Clear)
         {
-            BonesID = null;
+            ID = null;
             DisposeStream(Clear: Clear);
             DisposeData(Clear: Clear);
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
-            Dispose(false);
+            OnDispose(false);
+        }
+
+        public BonesSavGz FromJToken(JToken JToken)
+        {
+            OnDispose();
+            Data = JToken.ToObject<byte[]>();
+            return this;
         }
 
         public static explicit operator Stream(BonesSavGz Operand)

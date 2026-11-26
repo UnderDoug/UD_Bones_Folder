@@ -483,7 +483,7 @@ namespace UD_Bones_Folder.Mod.Moderation
             if (matches.IsNullOrEmpty())
                 return null;
 
-            using var matchTrie = new Trie($"{TrieName}:Matches", matches);
+            using var matchTrie = Trie.Get($"{TrieName}:Matches", matches);
 
             if (!matchTrie.IsValid
                 || matchTrie.GetUnboundRegexPattern(Capturing: true) is not string matchPatternString)
@@ -500,7 +500,7 @@ namespace UD_Bones_Folder.Mod.Moderation
                 return fullPattern;
             }
 
-            using var exceptionTrie = new Trie($"{TrieName}:Exceptions", exceptions);
+            using var exceptionTrie = Trie.Get($"{TrieName}:Exceptions", exceptions);
 
             if (!exceptionTrie.IsValid
                 || exceptionTrie.GetUnboundRegexPattern(Capturing: false) is not string exceptionPatternString)

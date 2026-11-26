@@ -47,6 +47,7 @@ using UD_Bones_Folder.Mod.Parts;
 using UD_Bones_Folder.Mod.Logging;
 
 using Debug = UD_Bones_Folder.Mod.Logging.Debug;
+using UD_Bones_Folder.Mod.Serialization;
 
 namespace UD_Bones_Folder.Mod
 {
@@ -55,7 +56,38 @@ namespace UD_Bones_Folder.Mod
     {
         private static OsseousAsh.Configuration Config => OsseousAsh.Configuration.Instance;
 
-        public static string MakeDeathReasonThirdPersion(this string DeathReason, string Default = "You died under mysterious circumstances!")
+        public static BonesRecord GetBonesRecordFromPool(
+            this XRLGame Game,
+            IDeathEvent E,
+            GameObject LunarRegent
+            )
+            => BonesRecord.Get(
+                SaveBonesJSON: Game.GetSaveBonesJSONFromPool(E, LunarRegent),
+                BonesSpec: BonesSpec.Get(LunarRegent),
+                BonesStats: BonesStats.Get(),
+                ModConfig: ModRecordSet.GetCurrent())
+            ;
+
+        public static SaveBonesJSON GetSaveBonesJSONFromPool(
+            this XRLGame Game,
+            IDeathEvent E,
+            GameObject LunarRegent
+            )
+            => SaveBonesJSON.GetAsync(Game, E, LunarRegent).WaitResult()
+            ;
+
+        public static string GetGenoSubType(this GameObject Object, out string Genotype, out string Subtype)
+        {
+            Genotype = Object?.genotypeEntry?.DisplayName ?? Object?.GetSpecies()?.Capitalize();
+            Subtype = Object?.subtypeEntry?.DisplayName ?? Object?.GetTagOrStringProperty("Role")?.Capitalize();
+
+            return Utils.DelimitedNotNullAggregator(Genotype, Subtype, " ");
+        }
+
+        public static string MakeDeathReasonThirdPersion(
+            this string DeathReason,
+            string Default = "You died under mysterious circumstances!"
+            )
         {
             string deathReason = DeathReason;
 
@@ -141,111 +173,6 @@ namespace UD_Bones_Folder.Mod
                 deathReason = deathReason.Replace(" you", " =subject.subjective=");
 
             return deathReason;
-        }
-
-        public static SaveBonesJSON CreateSaveBonesJSON(
-            this XRLGame Game,
-            IDeathEvent E,
-            GameObject LunarRegent
-            )
-        {
-            var localTimeNow = DateTime.Now;
-            long saveTimeValue = localTimeNow.ToUniversalTime().Ticks;
-
-            var lunarRegent = LunarRegent.DeepCopy();
-
-            lunarRegent.RestorePristineHealth();
-            lunarRegent.RemoveEffect<LiquidStained>();
-            lunarRegent.RemoveEffect<LiquidCovered>();
-            lunarRegent.Render.Visible = true;
-            lunarRegent.SetIntProperty("NoStatusColor", 1);
-
-            var render = new BonesRender(lunarRegent.RenderForUI(nameof(SaveBonesInfo), true), HFlip: true);
-
-            lunarRegent?.Obliterate();
-
-            var colorChars = render.GetColorChars();
-            var tileColor = colorChars.foreground;
-            var detailColor = colorChars.detail;
-
-            var timeSpan = TimeSpan.FromTicks(Game._walltime);
-
-            var zone = LunarRegent.CurrentZone;
-            string zoneID = zone.ZoneID;
-            var terrainObject = zone.GetTerrainObject();
-            string zoneTerrainType = zone.Z > 10 ? "underground" : terrainObject.Blueprint;
-
-            string location = null;
-            if (zone.Z > 10)
-                location += $"{zoneTerrainType}, ";
-
-            string deathReason = E.Reason.MakeDeathReasonThirdPersion();
-
-            string genotype = LunarRegent.genotypeEntry?.DisplayName;
-            string subtype = LunarRegent.subtypeEntry?.DisplayName;
-
-            string species = LunarRegent?.GetSpecies()?.Capitalize();
-            string role = LunarRegent.GetTagOrStringProperty("Role")?.Capitalize();
-
-            string genoSubType;
-            if (subtype.IsNullOrEmpty()
-                && genotype.IsNullOrEmpty())
-                genoSubType = $"{species}{(role.IsNullOrEmpty() ? null : $" {role}")}";
-            else
-            {
-                genoSubType = null;
-                if (!genotype.IsNullOrEmpty())
-                    genoSubType += genotype;
-
-                if (!subtype.IsNullOrEmpty())
-                {
-                    if (!genoSubType.IsNullOrEmpty())
-                        genoSubType += " ";
-                    genoSubType += subtype;
-                }
-            }
-
-            string lunarRegentName = LunarRegent.GetDisplayName(
-                Context: nameof(SaveBonesJSON),
-                AsIfKnown: true,
-                NoConfusion: true,
-                Short: true,
-                Reference: true);
-
-            return new SaveBonesJSON
-            {
-                Handle = Config?.Handle ?? OsseousAsh.Configuration.DefaultOsseousAshHandle,
-                SaveVersion = XRLGame.SaveVersion,
-                GameVersion = Game.GetType().Assembly.GetName().Version.ToString(),
-                ID = Game.GameID,
-                Name = lunarRegentName,
-                Level = LunarRegent.Statistics["Level"].Value,
-                GenoSubType = genoSubType,
-                GameMode = Game.GetStringGameState("GameMode", "Classic"),
-                CharIcon = render.GetTile(),
-                FColor = tileColor,
-                DColor = detailColor,
-
-                Location = $"{location}{LoreGenerator.GenerateLandmarkDirectionsTo(zoneID, The.Game.AlternateStart)}",
-                InGameTime = $"{timeSpan.Hours:D2}:{timeSpan.Minutes:D2}:{timeSpan.Seconds:D2}",
-                Turn = Game.Turns,
-                SaveTime = $"{localTimeNow.ToLongDateString()} at {localTimeNow.ToLongTimeString()}",
-                EnabledMods = ModRecordSet.NewCurrent(),
-
-                ModVersion = Utils.ThisMod.Manifest.Version.ToString(),
-
-                SaveTimeValue = saveTimeValue,
-
-                ZoneID = zoneID,
-
-                BonesSpec = new BonesSpec(LunarRegent, zone),
-                BonesStats = new(),
-
-                DeathReason = deathReason.StartReplace().AddObject(LunarRegent).ToString(),
-                GenotypeName = genotype ?? species,
-                SubtypeName = subtype ?? role,
-                Blueprint = LunarRegent.Blueprint,
-            };
         }
 
         public static void setBonesData(this SaveManagementRow SaveRow, BonesInfoData BonesData)
@@ -3053,6 +2980,13 @@ namespace UD_Bones_Folder.Mod
             => !(NewValue = Value.ConvertType<T>()).Equals(default)
             ;
 
+        public static IEnumerable<(int, T)> Index<T>(this IEnumerable<T> items)
+        {
+            var index = 0;
+            foreach (var item in items.IteratorSafe())
+                yield return (index++, item);
+        }
+
         #region Comparison
 
         [Serializable]
@@ -3476,7 +3410,11 @@ namespace UD_Bones_Folder.Mod
             return true;
         }
 
-        public static bool ParametersMatch(this ParameterInfo[] X, ParameterInfo[] Y, bool TypeStrict = true)
+        public static bool ParametersMatch(
+            this ParameterInfo[] X,
+            ParameterInfo[] Y,
+            bool TypeStrict = true
+            )
         {
             if (Utils.EitherNullOrEmpty(X, Y, out bool areEqual))
                 return areEqual;
@@ -3502,6 +3440,7 @@ namespace UD_Bones_Folder.Mod
 
                 var xType = x.ParameterType;
                 var yType = y.ParameterType;
+
                 if (xType != yType
                     && TypeStrict)
                     return false;
@@ -3510,7 +3449,6 @@ namespace UD_Bones_Folder.Mod
                     && !yType.IsAssignableFrom(xType))
                     return false;
             }
-
             return true;
         }
 

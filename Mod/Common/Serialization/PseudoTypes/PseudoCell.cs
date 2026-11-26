@@ -24,8 +24,48 @@ using static UD_Bones_Folder.Mod.Serialization.PseudoTypes.LunarPartyPseudoAddre
 namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 {
     [Serializable]
-    public class PseudoCell : IComposite, IDisposable
+    public class PseudoCell : BasePooled<PseudoCell>, IComposite
     {
+        #region Pooled Getters
+
+        public static PseudoCell Get(Location2D Location)
+        {
+            var pseudoCell = Get();
+
+            pseudoCell.Location = Location;
+
+            return pseudoCell;
+        }
+
+        public static PseudoCell Get(
+            PseudoZone ParentZone,
+            Location2D Location
+            )
+        {
+            var pseudoCell = Get(Location);
+
+            pseudoCell.ParentZone = ParentZone;
+
+            return pseudoCell;
+        }
+
+        public static PseudoCell Get(
+            PseudoZone ParentZone,
+            int X,
+            int Y
+            )
+            => Get(ParentZone, Location2D.Get(X, Y))
+            ;
+
+        public static PseudoCell Get(
+            int X,
+            int Y
+            )
+            => Get(Location2D.Get(X, Y))
+            ;
+
+        #endregion
+
         public bool WantFieldReflection => false;
 
         // Not Serialized
@@ -47,32 +87,12 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 
         public List<string> SemanticTags;
 
-        public Rack<PseudoGameObject> Objects;
+        public readonly Rack<PseudoGameObject> Objects = new();
+
+        public bool Orphaned;
 
         public PseudoCell()
-        {
-            Objects = new();
-        }
-
-        public PseudoCell(PseudoZone ParentZone, Location2D Location)
-            : this()
-        {
-            this.ParentZone = ParentZone;
-            this.Location = Location;
-        }
-
-        public PseudoCell(PseudoZone ParentZone, int X, int Y)
-            : this(ParentZone, new(X, Y))
-        { }
-
-        public PseudoCell(Location2D Location)
-            : this()
-        {
-            this.Location = Location;
-        }
-
-        public PseudoCell(int X, int Y)
-            : this(new(X, Y))
+            : base()
         { }
 
         protected void WriteObjects(SerializationWriter Writer)
@@ -99,7 +119,8 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 
         protected void ReadObjects(SerializationReader Reader)
         {
-            Objects = new(Math.Max(0, Reader.ReadOptimizedInt32()));
+            Objects.Clear();
+            Objects.EnsureCapacity(Math.Max(0, Reader.ReadOptimizedInt32()));
             for (int i = 0; i < Objects.Capacity; i++)
                 Objects.Add(Reader.ReadComposite<PseudoGameObject>());
         }
@@ -162,6 +183,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             }
 
             int objectCounter = 0;
+            pseudoCell.Objects.Clear();
             foreach (var gameObject in Cell.LoopObjects())
             {
                 if (!CheckValidPhysics(Cell, gameObject)
@@ -172,8 +194,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                 if (gameObject.HasPropertyOrTag(Const.NO_SAVE_BONES_PROP))
                     continue;
 
-                pseudoCell.Objects ??= new();
-                pseudoCell.Objects.Add(new(pseudoCell, gameObject, objectCounter++));
+                pseudoCell.Objects.Add(PseudoGameObject.Get(pseudoCell, gameObject, objectCounter++));
             }
 
             return pseudoCell;
@@ -373,7 +394,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                             {
                                 LunarParties ??= new();
                                 if (!LunarParties.TryGetValue(lunarRegentPart.BonesID, out var lunarParty))
-                                    lunarParty = LunarParties[lunarRegentPart.BonesID] = new();
+                                    lunarParty = LunarParties[lunarRegentPart.BonesID] = LunarParty.Get();
 
                                 lunarParty.SetLunarRegent(bonesObject);
                             }
@@ -382,9 +403,8 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
                             {
                                 LunarParties ??= new();
                                 if (!LunarParties.TryGetValue(lunarCoutierPart.BonesID, out var lunarParty))
-                                    lunarParty = LunarParties[lunarCoutierPart.BonesID] = new();
+                                    lunarParty = LunarParties[lunarCoutierPart.BonesID] = LunarParty.Get();
 
-                                lunarParty.LunarCourtiers ??= new();
                                 lunarParty.LunarCourtiers.Add(bonesObject);
                             }
 
@@ -412,7 +432,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             return true;
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
             ParentZone = null;
 
@@ -426,7 +446,8 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 
             SemanticTags = null;
 
-            Objects = null;
+            Objects?.ForEach(psg => psg.Orphaned = true);
+            Objects?.Clear();
         }
     }
 }

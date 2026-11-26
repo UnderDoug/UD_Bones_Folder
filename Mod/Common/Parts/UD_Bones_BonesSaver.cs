@@ -110,7 +110,7 @@ namespace XRL.World.Parts
                 return null;
             }
 
-            if (!Player.CanBeReplicated(Player, BonesManager.BonesFileName, Temporary: false))
+            if (!Player.CanBeReplicated(Player, BonesManager.LunarRegent, Temporary: false))
                 return null;
 
             GameObject lunarRegent = null;

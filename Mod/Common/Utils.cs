@@ -41,6 +41,7 @@ using UD_Bones_Folder.Mod.OsseousAsh;
 
 using static UD_Bones_Folder.Mod.Const;
 using System.Threading;
+using System.Collections.Concurrent;
 
 namespace UD_Bones_Folder.Mod
 {
@@ -1106,6 +1107,62 @@ namespace UD_Bones_Folder.Mod
             public readonly void Dispose()
                 => SetValue?.Invoke(OldValue)
                 ;
+        }
+
+        public struct ScopeDisposed<T> : IDisposable
+        {
+            private static readonly ConcurrentBag<ScopeDisposed<T>> UnusedPool = new();
+
+            private Action<T> DisposeOf;
+            private T Object;
+
+            private bool Pooled;
+
+            public static ScopeDisposed<T> Get(
+                Func<T> Create,
+                out T Object,
+                Action<T> DisposeOf
+                )
+            {
+                lock (UnusedPool)
+                {
+                    if (!UnusedPool.TryTake(out var result))
+                        result = new() { Pooled = true };
+
+                    return result.Reuse(Create, out Object, DisposeOf);
+                }
+            }
+
+            private ScopeDisposed<T> Reuse(
+                Func<T> Create,
+                out T Object,
+                Action<T> DisposeOf
+                )
+            {
+                if (!Pooled)
+                    throw new Exception($"Attempt to reuse {nameof(ScopeDisposed<T>)} not in pool");
+
+                Pooled = false;
+                this.Object = Create();
+                Object = this.Object;
+                this.DisposeOf = DisposeOf ?? throw new ArgumentNullException();
+                return this;
+            }
+
+            public void Dispose()
+            {
+                DisposeOf(Object);
+
+                Object = default;
+                DisposeOf = null;
+
+                if (!Pooled)
+                {
+                    Pooled = true;
+                    lock (UnusedPool)
+                        UnusedPool.Add(this);
+                }
+            }
         }
     }
 }

@@ -6,8 +6,14 @@ using XRL.World;
 
 namespace UD_Bones_Folder.Mod
 {
-    public class CrossGameObject : IDisposable
+    public class CrossGameObject : BasePooled<CrossGameObject>
     {
+        #region Pooled Getters
+
+
+
+        #endregion
+
         public GameObject Clone;
         public GameObject Original;
 
@@ -28,7 +34,7 @@ namespace UD_Bones_Folder.Mod
             ;
 
         public static CrossGameObject CreateFrom(GameObject Original)
-            => new CrossGameObject()
+            => Get()
                 .SetClone(Original.DeepCopy(CopyEffects: true, CopyID: false))
                 .SetOriginal(Original)
             ;
@@ -45,7 +51,7 @@ namespace UD_Bones_Folder.Mod
             return this;
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
             Clone = null;
             Original = null;

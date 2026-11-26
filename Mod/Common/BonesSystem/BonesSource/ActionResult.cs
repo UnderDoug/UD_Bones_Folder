@@ -1,10 +1,11 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text;
 
 namespace UD_Bones_Folder.Mod.BonesSystem.BonesSource
 {
-    public struct ActionResult
+    public struct ActionResult : IPooled<ActionResult>
     {
         /// <summary>
         /// Indicates the general location from and to which the Bones Source will save and load bones.
@@ -25,42 +26,89 @@ namespace UD_Bones_Folder.Mod.BonesSystem.BonesSource
             /// <summary>The action was compeltely successful.</summary>
             Success,
         }
+        
+        #region Pooled
+
+        private static ConcurrentBag<ActionResult> UnusedPool => IPooled<ActionResult>.UnusedPool;
+
+        private bool Pooled;
+
+        bool IPooled.Pooled { readonly get => Pooled; set => Pooled = value; }
+
+        public static ActionResult Get(ResultType Type, string Message)
+        {
+            lock (UnusedPool)
+            {
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse(Type, Message);
+            }
+        }
+
+        private ActionResult Reuse(ResultType Type, string Message)
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {nameof(ActionResult)} not in pool");
+
+            Pooled = false;
+            this.Type = Type;
+            this.Message = Message;
+            return this;
+        }
+
+        public void OnDispose()
+        {
+            Type = default;
+            Message = null;
+        }
+
+        public void Dispose()
+        {
+            OnDispose();
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+
+        #region Pooled Getters
+
+        public static ActionResult Get(ResultType Type)
+            => Get(Type, null)
+            ;
+
+        public static ActionResult GetSuccess(string Message)
+            => Get(ResultType.Success, Message)
+            ;
+
+        public static ActionResult GetSuccess()
+            => GetSuccess(null)
+            ;
+
+        public static ActionResult GetPending(string Message)
+            => Get(ResultType.Pending, Message)
+            ;
+
+        public static ActionResult GetPending()
+            => GetPending(null)
+            ;
+
+        public static ActionResult GetFailed(string Message)
+            => Get(ResultType.Failed, Message)
+            ;
+
+        public static ActionResult GetFailed()
+            => GetFailed(null)
+            ;
+
+        #endregion
+        #endregion
 
         public ResultType Type;
         public string Message;
-
-        public static ActionResult NewSuccess()
-            => new ActionResult
-            {
-                Type = ResultType.Success,
-            };
-
-        public static ActionResult NewSuccess(string Message)
-            => NewSuccess()
-                .SetMessage(Message)
-            ;
-
-        public static ActionResult NewPending()
-            => new ActionResult
-            {
-                Type = ResultType.Pending,
-            };
-
-        public static ActionResult NewPending(string Message)
-            => NewPending()
-                .SetMessage(Message)
-            ;
-
-        public static ActionResult NewFailed()
-            => new ActionResult
-            {
-                Type = ResultType.Failed,
-            };
-
-        public static ActionResult NewFailed(string Message)
-            => NewFailed()
-                .SetMessage(Message)
-            ;
 
         public static ResultType LeastSuccesful(ResultType TypeX, ResultType TypeY)
             => (ResultType)Math.Min((int)TypeX, (int)TypeY)

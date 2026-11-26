@@ -14,106 +14,106 @@ using UD_Bones_Folder.Mod.OsseousAsh;
 using XRL.Collections;
 using Newtonsoft.Json.Linq;
 using XRL.World.Text;
+using UD_Bones_Folder.Mod.BonesSystem;
+using System.Collections.Concurrent;
+using System.Threading.Tasks;
+using Platform.IO;
+using UD_Bones_Folder.Mod.Logging;
 
 namespace UD_Bones_Folder.Mod
 {
     [JsonObject(MemberSerialization.OptIn)]
     [Serializable]
-    public class BonesStats : StringMap<BonesStatSet>, IDisposable
+    public class BonesStats : StringMap<BonesStatSet>, IBonesFile<BonesStats>, IPooled<BonesStats>
     {
-        public class KVPArrayConverter : JsonConverter<KeyValuePair<string, BonesStatSet>[]>
+        #region Pooled
+
+        [JsonIgnore]
+        protected static ConcurrentBag<BonesStats> UnusedPool => IPooled<BonesStats>.UnusedPool;
+
+        [JsonIgnore]
+        protected bool Pooled;
+
+        bool IPooled.Pooled { get => Pooled; set => Pooled = value; }
+
+        public static BonesStats Get()
         {
-
-            [ThreadStatic]
-            private static bool _CannotRead;
-
-            private bool CannotRead
+            lock (UnusedPool)
             {
-                get => _CannotRead;
-                set => _CannotRead = value;
-            }
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
 
-            [ThreadStatic]
-            private static bool _CannotWrite;
-
-            private bool CannotWrite
-            {
-                get => _CannotWrite;
-                set => _CannotWrite = value;
-            }
-
-            public override bool CanRead => !CannotRead;
-            public override bool CanWrite => !CannotWrite;
-
-            public KVPArrayConverter()
-                : base()
-            { }
-
-            public override KeyValuePair<string, BonesStatSet>[] ReadJson(
-                JsonReader Reader,
-                Type ObjectType,
-                KeyValuePair<string, BonesStatSet>[] ExistingValue,
-                bool HasExistingValue,
-                JsonSerializer Serializer
-                )
-            {
-                try
-                {
-                    using (new Utils.PushValue<bool>(true, () => CannotRead, v => CannotRead = v))
-                    {
-                        if (Reader.TokenType == JsonToken.StartObject
-                            && JObject.Load(Reader) is JObject jObject)
-                        {
-                            using var stats = PooledList<KeyValuePair<string, BonesStatSet>>.Get();
-                            foreach ((var label, var token) in jObject)
-                                if ((token as JArray)?.ToObject<BonesStat[]>() is BonesStat[] bonesStatArray)
-                                    stats.Add(new(label, new(bonesStatArray)));
-
-                            ExistingValue = new KeyValuePair<string, BonesStatSet>[stats.Count];
-                            Array.Copy(stats.ToArray(), ExistingValue, stats.Count);
-                            return ExistingValue;
-                        }
-                    }
-                }
-                catch (Exception x)
-                {
-                    Utils.Warn($"{nameof(KVPArrayConverter)} failed during {nameof(ReadJson)} -> {nameof(Utils.PushValue<bool>)}, {nameof(CannotRead)}", x);
-                }
-                return ExistingValue ?? new KeyValuePair<string, BonesStatSet>[0];
-            }
-
-            public override void WriteJson(
-                JsonWriter Writer,
-                KeyValuePair<string, BonesStatSet>[] Value,
-                JsonSerializer Serializer
-                )
-            {
-                if (Value == null)
-                {
-                    Serializer.Serialize(Writer, null);
-                    return;
-                }
-                try
-                {
-                    using (new Utils.PushValue<bool>(true, () => CannotWrite, v => CannotWrite = v))
-                    {
-                        var stats = new JObject();
-
-                        foreach ((var label, var value) in Value.IteratorSafe())
-                        {
-                            var array = (value ?? new()).ToArray();
-                            var jArray = new JArray(array);
-                            stats.Add(label, jArray);
-                        }
-                        Serializer.Serialize(Writer, stats);
-                    }
-                }
-                catch (Exception x)
-                {
-                    Utils.Warn($"{nameof(KVPArrayConverter)} failed during {nameof(WriteJson)} -> {nameof(Utils.PushValue<bool>)}, {nameof(CannotWrite)}", x);
-                }
+                return result.Reuse();
             }
         }
+
+        protected BonesStats Reuse()
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics()} not in pool");
+
+            Pooled = false;
+            return this;
+        }
+
+        public void OnDispose()
+        {
+            ID = null;
+            _LastEncountered = 0L;
+
+            foreach ((var _, var statSet) in this)
+                statSet?.Dispose();
+
+            Clear();
+        }
+
+        public void Dispose()
+        {
+            OnDispose();
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+        
+        #region Pooled Getters
+
+        public static BonesStats Get(BonesStats Source)
+        {
+            var bonesStats = Get();
+            bonesStats.ID = Source?.ID;
+            bonesStats.LastEncountered = Source.LastEncountered;
+            bonesStats.EnsureCapacity(Source.Count);
+            foreach ((var label, var statSet) in Source.IteratorSafe())
+                bonesStats[label] = BonesStatSet.Get(statSet);
+            return bonesStats;
+        }
+
+        public static BonesStats Get(string JSON)
+        {
+            var bonesStats = Get();
+            JsonConvert.PopulateObject(JSON, bonesStats);
+            return bonesStats;
+        }
+
+        public static async Task<BonesStats> GetAsync(string FilePath)
+            => await File.ExistsAsync(FilePath)
+            ? Get(await File.ReadAllTextAsync(FilePath))
+            : null
+            ;
+
+        #endregion
+        #endregion
+
+        [JsonIgnore]
+        string IBonesFile.FileName => BonesManager.BonesStatsName;
+        [JsonIgnore]
+        string IBonesFile.Extension => BonesManager.JsonExt;
+
+        [JsonIgnore]
+        public static readonly BonesStats Dummy = Get();
 
         private static Configuration Config => Configuration.Instance;
         public static Guid UserID => Config?.ID ?? Guid.Empty;
@@ -130,6 +130,13 @@ namespace UD_Bones_Folder.Mod
 
         [JsonProperty]
         public string ID;
+
+        [JsonIgnore]
+        string IBonesElement.ID
+        {
+            get => ID;
+            set => ID = value;
+        }
 
         [JsonProperty(nameof(LastEncountered))]
         protected long _LastEncountered;
@@ -199,26 +206,16 @@ namespace UD_Bones_Folder.Mod
             : base()
         {
             ID = The.Game?.GameID;
-            Encountered = new();
-            Defeated = new();
-            Reclaimed = new();
-            Broken = new();
-        }
-
-        public BonesStats(BonesStats Source)
-            : this()
-        {
-            ID = Source?.ID;
-            LastEncountered = Source.LastEncountered;
-            EnsureCapacity(Source.Count);
-            foreach ((var label, var statSet) in Source.IteratorSafe())
-                this[label] = new(statSet);
+            Encountered = BonesStatSet.Get();
+            Defeated = BonesStatSet.Get();
+            Reclaimed = BonesStatSet.Get();
+            Broken = BonesStatSet.Get();
         }
 
         public BonesStatSet RequireSet(string Name)
         {
             if (!ContainsKey(Name))
-                this[Name] = new();
+                this[Name] = BonesStatSet.Get();
 
             return this[Name];
         }
@@ -523,16 +520,24 @@ namespace UD_Bones_Folder.Mod
             return Event.FinalizeString(sB);
         }
 
-        public void Dispose()
+        public BonesStats FromJToken(JToken JToken)
         {
-            ID = null;
-            _LastEncountered = 0L;
-
-            foreach ((var _, var statSet) in this)
-                statSet?.Dispose();
-
-            Clear();
+            OnDispose();
+            try
+            {
+                JsonConvert.PopulateObject(JToken.ToString(), this);
+            }
+            catch (Exception x)
+            {
+                Utils.Error($"Failed to populate {GetType()?.ToStringWithGenerics() ?? "MISSING_TYPE"}", x);
+                Utils.Log(JToken.ToString());
+            }
+            return this;
         }
+
+        public async Task WriteToFileAsync(string FilePath)
+            => await File.WriteAllTextAsync(FilePath, JsonConvert.SerializeObject(this, Formatting.Indented))
+            ;
     }
 
     public static class BonesStatsExtensions

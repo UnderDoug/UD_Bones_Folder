@@ -39,13 +39,19 @@ using UD_Bones_Folder.Mod.BonesSystem.BonesSource;
 using UD_Bones_Folder.Mod.Logging;
 using HarmonyLib;
 using System.Reflection;
+using System.Collections.Concurrent;
 
 namespace UD_Bones_Folder.Mod.OsseousAsh
 {
     [HasModSensitiveStaticCache]
     [HasRegisterMethodForDebug]
     [JsonConverter(typeof(Host.JsonConverter))]
-    public class Host : BaseBonesSource, IComposite, IEquatable<Host>, IVomitable<Host>, IDisposable
+    public class Host
+        : BaseBonesSource
+        , IComposite
+        , IEquatable<Host>
+        , IVomitable<Host>
+        , IPooled<Host>
     {
         #region Debug Registration
         [RegistersMethodsForDebug]
@@ -89,6 +95,216 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 }
             );
         }
+        #endregion
+        #region Pooled
+
+        [JsonIgnore]
+        protected static ConcurrentBag<Host> UnusedPool => IPooled<Host>.UnusedPool;
+
+        [JsonIgnore]
+        protected bool Pooled;
+
+        bool IPooled.Pooled { get => Pooled; set => Pooled = value; }
+
+        public static Host Get()
+        {
+            lock (UnusedPool)
+            {
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse();
+            }
+        }
+
+        protected Host Reuse()
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics()} not in pool");
+
+            Pooled = false;
+            return this;
+        }
+
+        public void OnDispose()
+            => OnDispose(DisposePending: false)
+            ;
+
+        public void OnDispose(bool DisposePending)
+        {
+            Name = null;
+            Port = null;
+            Encrypted = false;
+            Version = 0;
+            Enabled = false;
+            JwtToken = null;
+            WrittenEnabled = false;
+            ClearStatusCheckTimer();
+            ClearBonesIDCacheTimer();
+            lock (_BonesIDCacheLock)
+            {
+                BonesIDCache.Clear();
+                BonesIDCache = null;
+            }
+            if (PendingUploadCache != null)
+            {
+                lock (PendingUploadCache)
+                {
+                    if (DisposePending)
+                    {
+                        lock (_PendingUploadsLock)
+                        {
+                            foreach (var pendingUpload in (PendingUploads?.Values).IteratorSafe())
+                                pendingUpload.Dispose();
+                        }
+                    }
+
+                    if (PendingUploadCache.ContainsKey(PendingUploadCacheKey))
+                        PendingUploadCache.Remove(PendingUploadCacheKey);
+                }
+            }
+            PendingUploadCacheKey = null;
+            ClearReportsCache();
+            SessionWarningIssued = false;
+            User?.Dispose();
+            User = null;
+        }
+
+        public void Dispose()
+        {
+            OnDispose();
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+
+        #region Pooled Getters
+
+        public static Host GetDefault()
+        {
+            var host = Get();
+
+            host.Name = "osseousash.cloud";
+            host.Port = null;
+            host.Encrypted = true;
+            host.TimeoutMS = DEFAULT_TIMEOUT;
+            host.MaxUploadAttempts = DEFAULT_MAX_UP_ATTEMPTS;
+            host.Version = DEFAULT_VERSION;
+            host.Enabled = false;
+
+            return host;
+        }
+
+        public static Host Get(
+            string Name,
+            int? Port,
+            bool Encrypted,
+            int? TimeoutMS,
+            int? MaxUploadAttempts,
+            int? Version,
+            bool? Enabled,
+            string JwtToken,
+            bool SessionWarningIssued,
+            User User
+            )
+        {
+            var host = Get();
+
+            host.Name = Name;
+            host.Port = Port;
+            host.Encrypted = Encrypted;
+            if (TimeoutMS.HasValue)
+                host.TimeoutMS = TimeoutMS.GetValueOrDefault();
+            if (MaxUploadAttempts.HasValue)
+                host.MaxUploadAttempts = MaxUploadAttempts.GetValueOrDefault();
+            if (Version.HasValue)
+                host.Version = Version.GetValueOrDefault();
+            if (Enabled.HasValue)
+                host.Enabled = Enabled.GetValueOrDefault();
+            host.JwtToken = JwtToken;
+            host.SessionWarningIssued = SessionWarningIssued;
+            host.User = User;
+
+            return host;
+        }
+
+        public static Host Get(
+            string Name,
+            int? Port,
+            bool Encrypted,
+            int? Version
+            )
+            => Get(
+                Name: Name,
+                Port: Port,
+                Encrypted: Encrypted,
+                TimeoutMS: null,
+                MaxUploadAttempts: null,
+                Version: Version,
+                Enabled: null,
+                JwtToken: null,
+                SessionWarningIssued: false,
+                User: null)
+            ;
+
+        public static Host Get(string HostName)
+        {
+            var host = Get();
+            Parse(HostName, out host.Name, out host.Port, out host.Encrypted, out host.Version);
+            return host;
+        }
+
+        public static Host Get(HostJSON Source)
+        {
+            var host = Get();
+
+            host.Name = Source.Name;
+            host.Port = Source.Port;
+            host.Encrypted = Source.Encrypted;
+            host.TimeoutMS = Source.TimeoutMS;
+            host.MaxUploadAttempts = Source.MaxUploadAttempts;
+            host.Version = Source.Version;
+            host.Enabled = Source.Enabled;
+            host.JwtToken = Source.JwtToken;
+            host.SessionWarningIssued = false;
+            host.User = Source.User;
+
+            return host;
+        }
+
+        public static Host Get(
+            string HostName,
+            string JwtToken = null,
+            int TimeoutMS = DEFAULT_TIMEOUT,
+            int MaxUploadAttempts = DEFAULT_MAX_UP_ATTEMPTS
+            )
+        {
+            var host = Get(
+                Name: null,
+                Port: null,
+                Encrypted: default,
+                TimeoutMS: TimeoutMS,
+                MaxUploadAttempts: MaxUploadAttempts,
+                Version: null,
+                Enabled: null,
+                JwtToken: JwtToken,
+                SessionWarningIssued: false,
+                User: null);
+
+            Parse(
+                HostName: HostName,
+                Name: out host.Name,
+                Port: out host.Port,
+                Encrypted: out host.Encrypted,
+                Version: out host.Version);
+
+            return host;
+        }
+
+        #endregion
         #endregion
 
         public class JsonConverter : JsonConverter<Host>
@@ -139,8 +355,8 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
                 if (Reader.TokenType == JsonToken.StartObject)
                 {
-                    ExistingValue ??= new();
-                    using (var hostJSON = new HostJSON())
+                    ExistingValue ??= Get();
+                    using (var hostJSON = HostJSON.Get())
                     {
                         Serializer.Populate(Reader, hostJSON);
                         hostJSON.CopyTo(ref ExistingValue);
@@ -194,18 +410,10 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             Running,
         }
 
-        public static Host DefaultHost => new Host
-        {
-            Name = "osseousash.cloud",
-            Port = null,
-            Encrypted = true,
-            TimeoutMS = DEFAULT_TIMEOUT,
-            MaxUploadAttempts = DEFAULT_MAX_UP_ATTEMPTS,
-            Version = DEFAULT_VERSION,
-            Enabled = false,
-        };
+        public static Host DefaultHost => GetDefault();
 
-        private volatile static StringMap<string> HostJwtTokens = new();
+        private static readonly object _HostJwtTokensLock = new();
+        private static StringMap<string> HostJwtTokens = new();
 
         public const int DEFAULT_VERSION = 1;
         public const int DEFAULT_TIMEOUT = 3000;
@@ -219,16 +427,8 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
         private static int CurrentHostID = 0;
 
-        public static Dictionary<string, Dictionary<string, PendingUpload>> PendingUploadCache
-        {
-            get
-            {
-                lock (ServerUtils._PendingUploadCacheLock)
-                {
-                    return ServerUtils.PendingUploadCache ??= new();
-                }
-            }
-        }
+        public static readonly object _PendingUploadCacheLock = new();
+        public static Dictionary<string, Dictionary<string, PendingUpload>> PendingUploadCache = new();
 
         public static string status => nameof(status);
         public static string canUp => nameof(canUp);
@@ -313,12 +513,17 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         /// </remarks>
         public string JwtToken
         {
-            get => HostJwtTokens.GetValue(SourceID);
+            get
+            {
+                lock (_HostJwtTokensLock)
+                    return HostJwtTokens.GetValue(SourceID);
+            }
             set
             {
                 bool write = IsBuilt && _JwtToken != value;
                 _JwtToken = value;
-                HostJwtTokens[SourceID] = _JwtToken;
+                lock (_HostJwtTokensLock)
+                    HostJwtTokens[SourceID] = _JwtToken;
                 if (write
                     && this.TryGetHostSet(out var hostSet))
                     hostSet.Write();
@@ -453,7 +658,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         {
             get
             {
-                lock (ServerUtils._PendingUploadCacheLock)
+                lock (_PendingUploadCacheLock)
                 {
                     if (!PendingUploadCache.ContainsKey(PendingUploadCacheKey))
                         PendingUploadCache[PendingUploadCacheKey] = new();
@@ -501,76 +706,6 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             Enabled = true;
             PendingUploadCacheKey = Guid.NewGuid().ToString();
         }
-
-        public Host(
-            string Name,
-            int? Port,
-            bool Encrypted,
-            int? TimeoutMS,
-            int? MaxUploadAttempts,
-            int? Version,
-            bool? Enabled,
-            string JwtToken,
-            bool SessionWarningIssued,
-            User User
-            )
-            : this()
-        {
-            this.Name = Name;
-            this.Port = Port;
-            this.Encrypted = Encrypted;
-            if (TimeoutMS.HasValue)
-                this.TimeoutMS = TimeoutMS.GetValueOrDefault();
-            if (MaxUploadAttempts.HasValue)
-                this.MaxUploadAttempts = MaxUploadAttempts.GetValueOrDefault();
-            if (Version.HasValue)
-                this.Version = Version.GetValueOrDefault();
-            if (Enabled.HasValue)
-                this.Enabled = Enabled.GetValueOrDefault();
-            this.JwtToken = JwtToken;
-            this.SessionWarningIssued = SessionWarningIssued;
-            this.User = User;
-        }
-
-        public Host(
-            string HostName,
-            string JwtToken = null,
-            int TimeoutMS = DEFAULT_TIMEOUT,
-            int MaxUploadAttempts = DEFAULT_MAX_UP_ATTEMPTS
-            )
-            : this(
-                Name: null,
-                Port: null,
-                Encrypted: default,
-                TimeoutMS: TimeoutMS,
-                MaxUploadAttempts: MaxUploadAttempts,
-                Version: null,
-                Enabled: null,
-                JwtToken: JwtToken,
-                SessionWarningIssued: false,
-                User: null)
-        {
-            Parse(
-                HostName: HostName,
-                Name: out Name,
-                Port: out Port,
-                Encrypted: out Encrypted,
-                Version: out Version);
-        }
-
-        public Host(HostJSON Source)
-            : this(
-                Name: Source.Name,
-                Port: Source.Port,
-                Encrypted: Source.Encrypted,
-                TimeoutMS: Source.TimeoutMS,
-                MaxUploadAttempts: Source.MaxUploadAttempts,
-                Version: Source.Version,
-                Enabled: Source.Enabled,
-                JwtToken: Source.JwtToken,
-                SessionWarningIssued: false,
-                User: Source.User)
-        { }
 
         #region Timeout Handling
 
@@ -723,7 +858,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
         private static void ClearBonesIDCacheTimer(ref Timer BonesIDCacheTimer, int Indent = 0)
         {
-            BonesIDCacheTimer.Dispose();
+            BonesIDCacheTimer?.Dispose();
             BonesIDCacheTimer = null;
         }
 
@@ -828,14 +963,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             Host = null;
             try
             {
-                Parse(HostName, out string name, out int? port, out bool encrypted, out int version);
-                Host = new Host
-                {
-                    Name = name,
-                    Port = port,
-                    Encrypted = encrypted,
-                    Version = version,
-                };
+                Host = Get(HostName: HostName);
                 return true;
             }
             catch
@@ -900,7 +1028,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             if (Host == null)
                 throw new ArgumentNullException(nameof(Host));
 
-            var newHost = new Host();
+            var newHost = Get();
 
             Host.CopyTo(ref newHost, SetBuiltTo);
             return newHost;
@@ -976,7 +1104,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             Destination.SessionWarningIssued = Source.SessionWarningIssued;
 
             if (DisposeSource)
-                Source.Dispose();
+                Source?.Dispose();
         }
 
         public void CopyTo(
@@ -996,7 +1124,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             ;
 
         public static Host GetFrom(HostJSON HostJSON)
-            => new(HostJSON)
+            => Get(HostJSON)
             ;
 
         public static void CopyTo(
@@ -3028,7 +3156,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
                     if (!confirmed.HasValue)
                     {
-                        Element.Host.Dispose(DisposePending: true);
+                        Element.Host.OnDispose(DisposePending: true);
                         break;
                     }
 
@@ -3048,7 +3176,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                             await Element.Host.CheckRegisterUserAsync(newPassword, true);
                         break;
                     }
-                    Element.Host.Dispose(DisposePending: true);
+                    Element.Host.OnDispose(DisposePending: true);
                 }
                 finally
                 {
@@ -3965,51 +4093,6 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         }
 
         #endregion
-
-        public void Dispose(bool DisposePending)
-        {
-            Name = null;
-            Port = null;
-            Encrypted = false;
-            Version = 0;
-            Enabled = false;
-            JwtToken = null;
-            WrittenEnabled = false;
-            ClearStatusCheckTimer();
-            ClearBonesIDCacheTimer();
-            lock (_BonesIDCacheLock)
-            {
-                BonesIDCache.Clear();
-                BonesIDCache = null;
-            }
-            if (DisposePending)
-            {
-                if (PendingUploadCache != null)
-                {
-                    lock (PendingUploadCache)
-                    {
-                        lock (_PendingUploadsLock)
-                        {
-                            foreach (var pendingUpload in (PendingUploads?.Values).IteratorSafe())
-                                pendingUpload.Dispose();
-                        }
-
-                        if (PendingUploadCache.ContainsKey(PendingUploadCacheKey))
-                            PendingUploadCache.Remove(PendingUploadCacheKey);
-                    }
-                }
-            }
-            PendingUploadCacheKey = null;
-            ClearReportsCache();
-            SessionWarningIssued = false;
-            User?.Dispose();
-            User = null;
-        }
-
-        public void Dispose()
-            => Dispose(DisposePending: false)
-            ;
-
         #region BaseBonesSource
 
         public override bool HasBones(string BonesID)
@@ -4024,10 +4107,17 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
             string thisMethod = nameof(HasBones);
 
-            var aResult = ActionResult.NewFailed();
-            if (!IsRunning
-                || BonesID.IsNullOrEmpty())
+            var aResult = ActionResult.GetFailed();
+            if (!IsRunning)
+            {
+                Debug.CheckNah($"not IsRunning", Indent: indent[2]);
                 return false;
+            }
+            if (BonesID.IsNullOrEmpty())
+            {
+                Debug.CheckNah($"BonesID IsNullOrEmpty", Indent: indent[2]);
+                return false;
+            }
 
             string uRI = null;
             HttpWebRequest httpReq = null;
@@ -4134,10 +4224,16 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         }
 
         public override async Task<SaveBonesInfo> LoadInfoAsync(string BonesID)
-        {
-            Utils.WarnOnce($"{GetType().ToStringWithGenerics()} loading {nameof(SaveBonesInfo)} is not currently supported", new NotImplementedException());
-            return await Task.Run(() => (SaveBonesInfo)null);
-        }
+            => SaveBonesJSON.GetInfoFrom(
+                BonesJSON: await GetBonesFileFromFromRouteAsync(
+                    Route: Routes.BonesInfo,
+                    Proc: jT => SaveBonesJSON.Get().FromJToken(jT).MarkAsOnline(this),
+                    Parameters: new RouteParam[1]
+                    {
+                        new(nameof(BonesID), BonesID),
+                    }),
+                BonesSource: this)
+            ;
 
         public override async Task<IEnumerable<SaveBonesInfo>> LoadInfosAsync(IEnumerable<string> BonesIDs = null)
             => (await GetEnumerableFromRouteAsync<SaveBonesJSON>(
@@ -4147,42 +4243,69 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                     if (BonesIDs != null)
                         await sw.WriteJsonObjectAsync(new { BonesIDs = BonesIDs.ToArray() });
                 },
-                ProcEach: sbj => sbj.MarkAsOnline(this),
-                Parameters: new RouteParam[1]
-                {
-                    new(nameof(UserID), UserID),
-                })
-                ).Select(sbj => SaveBonesJSON.CreateInfoFrom(SaveBonesJSON: sbj, BonesSource: this))
+                ProcEach: sbj => sbj.MarkAsOnline(this))
+                ).Select(sbj => SaveBonesJSON.GetInfoFrom(BonesJSON: sbj, BonesSource: this))
             ;
 
         public override async Task<BonesSpec> LoadSpecAsync(string BonesID)
-        {
-            Utils.WarnOnce($"{GetType().ToStringWithGenerics()} loading {nameof(BonesSpec)} is not currently supported", new NotImplementedException());
-            return await Task.Run(() => (BonesSpec)null);
-        }
-
-        public override async Task<ModRecordSet> LoadModConfigAsync(string BonesID)
-        {
-            Utils.WarnOnce($"{GetType().ToStringWithGenerics()} loading {nameof(ModRecordSet)} is not currently supported", new NotImplementedException());
-            return await Task.Run(() => (ModRecordSet)null);
-        }
+            => await GetBonesFileFromFromRouteAsync(
+                Route: Routes.BonesSpec,
+                Proc: jT => BonesSpec.Get().FromJToken(jT),
+                Parameters: new RouteParam[1]
+                {
+                    new(nameof(BonesID), BonesID),
+                })
+            ;
 
         public override async Task<BonesStats> LoadStatsAsync(string BonesID)
-        {
-            Utils.WarnOnce($"{GetType().ToStringWithGenerics()} loading {nameof(BonesStats)} is not currently supported", new NotImplementedException());
-            return await Task.Run(() => (BonesStats)null);
-        }
+            => await GetBonesFileFromFromRouteAsync(
+                Route: Routes.BonesStatSetUser,
+                Proc: jT => BonesStats.Get().FromJToken(jT),
+                Parameters: new RouteParam[2]
+                {
+                    new(nameof(BonesID), BonesID),
+                    new(nameof(UserID), UserID),
+                })
+            ;
+
+        public override async Task<ModRecordSet> LoadModConfigAsync(string BonesID)
+            => await GetBonesFileFromFromRouteAsync(
+                Route: Routes.BonesModConfig,
+                Proc: jT => ModRecordSet.Get().FromJToken(jT),
+                Parameters: new RouteParam[1]
+                {
+                    new(nameof(BonesID), BonesID),
+                })
+            ;
 
         public async Task<byte[]> GetBonesSavGzAsync(string BonesID, bool Retry = true)
         {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(
+                Indent: indent[1],
+                ArgPairs: new Debug.ArgPair[]
+                {
+                    Debug.Arg(nameof(BonesID), $"{{{BonesID}}}"),
+                    Debug.Arg(nameof(Retry), Retry),
+                });
+
             if (!IsRunning)
+            {
+                Debug.CheckNah($"{nameof(Host)} not running", Indent: indent[2]);
                 return null;
+            }
 
             if (BonesID.IsNullOrEmpty())
+            {
+                Debug.CheckNah($"{nameof(BonesID)} is null", Indent: indent[2]);
                 return null;
+            }
 
             if (!await CheckRegisterUserAsync())
+            {
+                Debug.CheckNah($"Failed {nameof(CheckRegisterUserAsync)}", Indent: indent[2]);
                 return null;
+            }
 
             string uRI = null;
             HttpWebRequest httpReq = null;
@@ -4198,21 +4321,26 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             }
 
             if (httpReq == null)
+            {
+                Debug.CheckNah($"{nameof(httpReq)} is null", Indent: indent[2]);
                 return null;
+            }
 
             try
             {
                 var httpRes = (HttpWebResponse)await httpReq.GetResponseAsync();
                 TryUpdateJwtToken(httpRes);
+                Debug.Log(nameof(httpRes.GetResponseStream), Indent: indent[2]);
                 using (var streamReader = new StreamReader(httpRes.GetResponseStream()))
                 {
                     try
                     {
+                        Debug.Log(nameof(Extensions.ReadAllBytesAsync), Indent: indent[2]);
                         if ((await streamReader.ReadAllBytesAsync()) is byte[] rawBuffer)
                         {
                             string sizeString = Buffer.ByteLength(rawBuffer).FormatBytes();
-                            Utils.Log($"{nameof(GetBonesSavGzAsync)} got a {typeof(byte[]).ToStringWithGenerics()} from {ToString()} ({sizeString})" +
-                                $" - {httpRes.StatusCode.DisplayString()}");
+                            string message = $"{nameof(GetBonesSavGzAsync)} got a {typeof(byte[]).ToStringWithGenerics()} from {ToString()} ({sizeString}) - {httpRes.StatusCode.DisplayString()}";
+                            Debug.CheckYeh(message, Indent: indent[2]);
                             return rawBuffer;
                         }
                     }
@@ -4248,18 +4376,23 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             {
                 route.ErrorFailed("receiving", nameof(HttpWebResponse), uRI, x);
             }
+            Debug.CheckNah($"Fell through!", Indent: indent[2]);
             return null;
         }
 
         public override async Task<BonesSavGz> LoadSavGzAsync(string BonesID)
         {
             if (await GetBonesSavGzAsync(BonesID) is byte[] savGz)
-                return new(BonesID, savGz);
+                return BonesSavGz.Get(BonesID, savGz);
 
             return null;
         }
 
-        public async Task<ActionResult> IncrementStatAsync(string BonesID, string StatName, bool Retry)
+        public async Task<ActionResult> IncrementStatAsync(
+            string BonesID,
+            string StatName,
+            bool Retry
+            )
         {
             using var indent = new Indent();
             Debug.LogTypeMethod(
@@ -4273,7 +4406,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
             string thisMethod = nameof(IncrementStatAsync);
 
-            var aResult = ActionResult.NewFailed();
+            var aResult = ActionResult.GetFailed();
             if (!IsRunning)
                 return aResult
                     .SetMessage($"{nameof(Host)} not running");
@@ -4586,16 +4719,20 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             return httpRes;
         }
 
-        public override async Task<ActionResult> SaveInfoAsync(SaveBonesJSON BonesJSON)
-            => await SaveBonesAsync(BonesJSON, LoadSavGz(BonesJSON.BonesID))
+        public override async Task<ActionResult> SaveInfoAsync(BonesRecord BonesRecord)
+            => await SaveBonesAsync(BonesRecord, LoadSavGz(BonesRecord.BonesID))
             ;
 
         public override async Task<ActionResult> SaveSavGzAsync(BonesSavGz BonesSavGz)
-            => await SaveBonesAsync(LoadInfo(BonesSavGz.BonesID).JSON, BonesSavGz)
-            ;
+        {
+            using (var record = BonesRecord.Get(LoadInfo(BonesSavGz.ID)))
+            {
+                return await SaveBonesAsync(record, BonesSavGz);
+            }
+        }
 
         public virtual async Task<bool> SaveBonesAsync(
-            SaveBonesJSON BonesJSON,
+            BonesRecord BonesRecord,
             BonesSavGz BonesSavGz,
             Action<ResponseInfo> ResponseCallback
             )
@@ -4605,17 +4742,15 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 Indent: indent[1],
                 ArgPairs: new Debug.ArgPair[]
                 {
-                    Debug.Arg(nameof(BonesJSON), BonesJSON != null),
+                    Debug.Arg(nameof(BonesRecord), BonesRecord != null),
                     Debug.Arg(nameof(BonesSavGz), BonesSavGz != null),
                     Debug.Arg($"out {nameof(BonesSavGz)}"),
                 });
 
-            var responseInfo = new ResponseInfo
-            {
-                Host = this,
-                Success = false,
-                Message = "Unknown Response",
-            };
+            var responseInfo = ResponseInfo.Get(
+                Host: this,
+                Success: false,
+                Message: "Unknown Response");
 
             if (!IsRunning)
             {
@@ -4626,14 +4761,14 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 return false;
             }
 
-            await ServerUtils.WebContext;
-            string bonesID = BonesJSON.BonesID;
+            // await ServerUtils.WebContext;
+            string bonesID = BonesRecord.BonesID;
             PendingUpload pendingUpload = null;
             lock (_PendingUploadsLock)
             {
                 if (PendingUploads.TryGetValue(bonesID, out pendingUpload))
                 {
-                    if (pendingUpload.BonesRecord.SaveBonesJSON.SaveTimeValue >= BonesJSON.SaveTimeValue)
+                    if (pendingUpload.BonesRecord.SaveBonesJSON.SaveTimeValue >= BonesRecord.SaveBonesJSON.SaveTimeValue)
                     {
                         Debug.CheckYeh($"{nameof(PendingUploads)} contains newer {{{bonesID}}}, returning true without new {nameof(PendingUpload)}", Indent: indent[2]);
                         responseInfo.StatusCode = HttpStatusCode.NotModified;
@@ -4647,13 +4782,8 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                     pendingUpload.Dispose();
                 }
 
-                PendingUploads[bonesID] = new PendingUpload
-                {
-                    ParentHost = this,
-                    BonesID = bonesID,
-                    BonesRecord = BonesJSON.GetBonesRecord(),
-                    BonesSavGz = BonesSavGz.Clone(),
-                };
+                PendingUploads[bonesID] = PendingUpload.Get(this, bonesID, BonesRecord, BonesSavGz);
+
                 Debug.YehNah($"{nameof(PendingUploads)} assigned new {nameof(PendingUpload)} for {{{bonesID}}}", Indent: indent[2]);
                 pendingUpload = PendingUploads[bonesID];
             }
@@ -4672,14 +4802,14 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             return true;
         }
 
-        public override async Task<ActionResult> SaveBonesAsync(SaveBonesJSON BonesJSON, BonesSavGz BonesSavGz)
+        public override async Task<ActionResult> SaveBonesAsync(BonesRecord BonesRecord, BonesSavGz BonesSavGz)
         {
             ResponseInfo responseInfo = default;
-            var saved = await SaveBonesAsync(BonesJSON, BonesSavGz, ri => responseInfo = ri);
-            var result = ActionResult.NewFailed();
+            var saved = await SaveBonesAsync(BonesRecord, BonesSavGz, ri => responseInfo = ri);
+            var result = ActionResult.GetFailed();
             lock (_PendingUploadsLock)
             {
-                if (PendingUploads.TryGetValue(BonesJSON.ID, out var pendingUpload))
+                if (PendingUploads.TryGetValue(BonesRecord.BonesID, out var pendingUpload))
                 {
                     if (!pendingUpload.ForceDispose
                         && !pendingUpload.Success)
@@ -4734,13 +4864,13 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         public override async Task<ActionResult> BlockBonesAsync(string BonesID)
         {
             Utils.WarnOnce($"{GetType().ToStringWithGenerics()}.{nameof(BlockBones)} is not currently supported", new NotImplementedException());
-            return await Task.Run(() => ActionResult.NewFailed().SetMessage("Unsupported"));
+            return await Task.Run(() => ActionResult.GetFailed().SetMessage("Unsupported"));
         }
 
         public override async Task<ActionResult> UnblockBonesAsync(string BonesID)
         {
             Utils.WarnOnce($"{GetType().ToStringWithGenerics()}.{nameof(UnblockBones)} is not currently supported", new NotImplementedException());
-            return await Task.Run(() => ActionResult.NewFailed().SetMessage("Unsupported"));
+            return await Task.Run(() => ActionResult.GetFailed().SetMessage("Unsupported"));
         }
 
         public async Task<ActionResult> DeleteBonesAsync(string BonesID, bool Retry)
@@ -4756,7 +4886,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
             string thisMethod = nameof(DeleteBonesAsync);
 
-            var aResult = ActionResult.NewFailed();
+            var aResult = ActionResult.GetFailed();
             if (!IsRunning)
                 return aResult
                     .SetMessage($"{nameof(Host)} not running");
@@ -4900,7 +5030,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             [CallerMemberName] string CallingMethod = ""
             )
         {
-            var result = ActionResult.NewFailed($"{SourceID} cannot {CallingMethod}");
+            var result = ActionResult.GetFailed($"{SourceID} cannot {CallingMethod}");
             if (BonesID.IsNullOrEmpty())
                 return result.AppendMessage($"BonesID null");
 
@@ -4918,6 +5048,222 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             => await HandleBonesDeletionAsync(BonesID)
             ;
 
+        [RegisterMethodForDebug(false)]
+        [RegisterMethodForDebug(false, typeof(SaveBonesJSON))]
+        [RegisterMethodForDebug(false, typeof(BonesSpec))]
+        [RegisterMethodForDebug(false, typeof(BonesStats))]
+        [RegisterMethodForDebug(false, typeof(ModRecordSet))]
+        private T GetBonesFileFromWebRequest<T>(
+            Route Route,
+            HttpWebRequest HttpReq,
+            string URI,
+            Func<JToken, T> Proc,
+            [CallerMemberName] string CallingMethod = ""
+            )
+            where T : class, IBonesFile, new()
+        {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(
+                Indent: indent[1],
+                ArgPairs: new Debug.ArgPair[]
+                {
+                    Debug.Arg(nameof(Route), Route.Value),
+                    Debug.Arg(nameof(HttpReq), HttpReq.GetNullString()),
+                    Debug.Arg(nameof(URI), URI),
+                    Debug.Arg(nameof(Proc), Proc.GetNullString()),
+                    Debug.Arg(nameof(CallingMethod), CallingMethod),
+                });
+
+            try
+            {
+                HttpStatusCode statusCode = default;
+                string result = null;
+                if (!TryGetResultAndStatus(
+                    HttpReq: HttpReq,
+                    Route: Route,
+                    URI: URI,
+                    StatusCodeCallback: sc => statusCode = sc,
+                    ResultCallback: r => result = r))
+                    return null;
+
+                // bool noContent = false;
+                Debug.Log(nameof(statusCode), Indent: indent[2]);
+                if (statusCode == HttpStatusCode.OK)
+                {
+                    Debug.Log(nameof(JObject), Indent: indent[2]);
+                    try
+                    {
+                        if (JObject.Parse(result) is JObject jObject)
+                        {
+                            try
+                            {
+                                Debug.Log(nameof(jObject.ToObject), Indent: indent[2]);
+                                if (Proc.Invoke(jObject) is T output)
+                                {
+                                    Debug.Log($"Have a {nameof(result)}", Indent: indent[2]);
+                                    Debug.CheckYeh(nameof(output), Indent: indent[1]);
+                                    return output;
+                                }
+                                else
+                                {
+                                    Utils.Warn($"{CallingMethod} received unexpected data from {ToString()}" +
+                                        $" - {statusCode.DisplayString()} - {jObject}");
+                                }
+
+                            }
+                            catch (Exception x)
+                            {
+                                Utils.Error($"{CallingMethod} failed to deserialize {nameof(jObject)} to {typeof(T[])}", x);
+                            }
+                        }
+                        else
+                        {
+                            Utils.Warn($"{CallingMethod} received unexpected data from {ToString()}" +
+                                $" - {statusCode.DisplayString()} - {result}");
+                        }
+                    }
+                    catch (Exception x)
+                    {
+                        Utils.Error($"{CallingMethod} received unexpected data from {ToString()}" +
+                            $" - {statusCode.DisplayString()} - {result}", x);
+                    }
+                }
+                else
+                if (statusCode == HttpStatusCode.NoContent)
+                {
+                    Debug.CheckYeh(statusCode.ToString(), Indent: indent[1]);
+                    // Utils.Log($"{4.Indent()}No Content");
+                    // noContent = true;
+                }
+                else
+                {
+                    Debug.CheckYeh(statusCode.ToString(), Indent: indent[1]);
+                    Utils.Warn($"{CallingMethod} received unexpected status code from {ToString()}" +
+                        $" - {statusCode.DisplayString()}");
+                }
+                /*if (!noContent)
+                    Utils.Log($"{4.Indent()}Failed");*/
+            }
+            catch (WebException x)
+            {
+                if (!HandleTimeoutWebException(x, URI, GetTimeout()))
+                    throw new WebException(Route.Failed($"receiving", nameof(HttpWebResponse), URI), x, x.Status, x.Response);
+            }
+            catch (Exception x)
+            {
+                Route.ErrorFailed($"receiving", nameof(HttpWebResponse), URI, x);
+            }
+            Debug.CheckNah($"Fell through catch!", Indent: indent[1]);
+            return null;
+        }
+
+        [RegisterAsyncMethodForDebug(false)]
+        [RegisterAsyncMethodForDebug(false, typeof(SaveBonesJSON))]
+        [RegisterAsyncMethodForDebug(false, typeof(BonesSpec))]
+        [RegisterAsyncMethodForDebug(false, typeof(BonesStats))]
+        [RegisterAsyncMethodForDebug(false, typeof(ModRecordSet))]
+        private async Task<T> GetBonesFileFromFromRouteAsync<T>(
+            Route Route,
+            Func<JToken, T> Proc,
+            RouteParam[] Parameters = null,
+            bool Retry = true,
+            [CallerMemberName] string CallingMethod = ""
+            )
+            where T : class, IBonesFile, new()
+        {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(
+                Indent: indent[1],
+                ArgPairs: new Debug.ArgPair[]
+                {
+                    Debug.Arg(nameof(Route), Route.Value),
+                    Debug.Arg(nameof(Proc), Proc.GetNullString()),
+                    Debug.Arg(nameof(Parameters), Parameters?.Length ?? -1),
+                    Debug.Arg(nameof(CallingMethod), CallingMethod),
+                });
+
+            string thisMethod = nameof(GetBonesFileFromFromRouteAsync);
+            string callingThisMethod = $"{CallingMethod} -> {thisMethod}";
+            if (!IsRunning)
+            {
+                Debug.CheckNah($"{nameof(Host)} is not running, unable to {callingThisMethod}", Indent: indent[2]);
+                return null;
+            }
+
+            if (!await CheckRegisterUserAsync())
+            {
+                Debug.CheckNah($"{nameof(Host)} has no registered user, unable to {callingThisMethod}", Indent: indent[2]);
+                return null;
+            }
+
+            string uRI = null;
+            HttpWebRequest httpReq = null;
+            try
+            {
+                Debug.Log($"{callingThisMethod} >>> {nameof(CreateWebRequest)}", Indent: indent[2]);
+                httpReq = CreateWebRequest(
+                    Route: Route,
+                    URI: out uRI,
+                    RouteParams: Parameters);
+            }
+            catch (Exception x)
+            {
+                Route.ErrorFailed("creating", nameof(HttpWebRequest), uRI, x);
+                return null;
+            }
+
+            if (httpReq == null)
+            {
+                Debug.CheckNah($"{nameof(httpReq)} is null, unable to {callingThisMethod}", Indent: indent[2]);
+                return null;
+            }
+
+            try
+            {
+                Debug.Log($"{callingThisMethod} >>> {nameof(GetBonesFileFromWebRequest)}", Indent: indent[2]);
+                return GetBonesFileFromWebRequest(
+                    Route: Route,
+                    HttpReq: httpReq,
+                    URI: uRI,
+                    Proc: Proc,
+                    CallingMethod: CallingMethod);
+            }
+            catch (WebException x)
+            {
+                TryUpdateJwtToken(x, x.Is403Exception(), CallingMethod: CallingMethod);
+
+                if (x.Is403Exception())
+                {
+                    Utils.Warn($"{nameof(Host)} {Name} got {HttpStatusCode.Forbidden.DisplayString()} for {callingThisMethod} via route {uRI}");
+                    return Retry
+                        ? await Handle403Exception(x, async ()
+                            => await GetBonesFileFromFromRouteAsync(
+                                Route: Route,
+                                Proc: Proc,
+                                Parameters: Parameters,
+                                Retry: false,
+                                CallingMethod: CallingMethod)
+                            )
+                        : null
+                        ;
+                }
+                Debug.CheckNah($"{callingThisMethod} >>> {x.GetType().ToStringWithGenerics()}.{x.Status.ToStringWithNum()}", Indent: indent[2]);
+                throw new WebException(Route.Failed($"receiving", nameof(HttpWebResponse), uRI, thisMethod), x, x.Status, x.Response);
+            }
+            catch (Exception x)
+            {
+                Route.ErrorFailed("receiving", nameof(HttpWebResponse), uRI, x, thisMethod);
+            }
+            Debug.CheckNah($"{callingThisMethod} fell through catch", Indent: indent[2]);
+            return null;
+        }
+
+        [RegisterAsyncMethodForDebug(false)]
+        [RegisterAsyncMethodForDebug(false, typeof(string))]
+        [RegisterAsyncMethodForDebug(false, typeof(SaveBonesJSON))]
+        [RegisterAsyncMethodForDebug(false, typeof(BonesSpec))]
+        [RegisterAsyncMethodForDebug(false, typeof(BonesStats))]
+        [RegisterAsyncMethodForDebug(false, typeof(ModRecordSet))]
         private IEnumerable<T> GetEnumerableFromWebRequest<T>(
             Route Route,
             HttpWebRequest HttpReq,
@@ -5026,6 +5372,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         [RegisterAsyncMethodForDebug(false, typeof(string))]
         [RegisterAsyncMethodForDebug(false, typeof(SaveBonesJSON))]
         [RegisterAsyncMethodForDebug(false, typeof(BonesSpec))]
+        [RegisterAsyncMethodForDebug(false, typeof(BonesStats))]
         [RegisterAsyncMethodForDebug(false, typeof(ModRecordSet))]
         private async Task<IEnumerable<T>> GetEnumerableFromRouteAsync<T>(
             Route Route,
@@ -5227,7 +5574,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 if (saveBonesInfos.Any(bonesInfo => bonesInfo.ID == bonesJSON.ID))
                     continue;
 
-                saveBonesInfos.Add(bonesJSON.CreateInfoWithSource(this));
+                saveBonesInfos.Add(bonesJSON.GetInfoWithSource(this));
             }
 
             return saveBonesInfos;

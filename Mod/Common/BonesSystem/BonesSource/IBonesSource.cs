@@ -79,12 +79,12 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         Task<BonesSavGz> LoadSavGzAsync(string BonesID);
         BonesSavGz LoadSavGz(string BonesID);
 
-        Task<ActionResult> SaveInfoAsync(SaveBonesJSON BonesJSON);
-        ActionResult SaveInfo(SaveBonesJSON BonesJSON);
+        Task<ActionResult> SaveInfoAsync(BonesRecord BonesRecord);
+        ActionResult SaveInfo(BonesRecord BonesRecord);
         Task<ActionResult> SaveSavGzAsync(BonesSavGz BonesSavGz);
         ActionResult SaveSavGz(BonesSavGz BonesSavGz);
-        Task<ActionResult> SaveBonesAsync(SaveBonesJSON BonesJSON, BonesSavGz BonesSavGz);
-        ActionResult SaveBones(SaveBonesJSON BonesJSON, BonesSavGz BonesSavGz);
+        Task<ActionResult> SaveBonesAsync(BonesRecord BonesRecord, BonesSavGz BonesSavGz);
+        ActionResult SaveBones(BonesRecord BonesRecord, BonesSavGz BonesSavGz);
 
         ActionResult IncrementStat(string BonesID, string StatName);
         Task<ActionResult> IncrementStatAsync(string BonesID, string StatName);

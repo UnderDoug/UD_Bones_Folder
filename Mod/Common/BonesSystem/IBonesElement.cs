@@ -4,8 +4,8 @@ using System.Text;
 
 namespace UD_Bones_Folder.Mod.BonesSystem
 {
-    public interface IBonesFileElement
+    public interface IBonesElement
     {
-        string BonesID { get; set; }
+        string ID { get; set; }
     }
 }

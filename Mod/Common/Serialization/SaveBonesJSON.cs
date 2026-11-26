@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -6,6 +7,7 @@ using System.Threading.Tasks;
 using ConsoleLib.Console;
 
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 using Platform.IO;
 
@@ -13,11 +15,13 @@ using Qud.API;
 using Qud.UI;
 
 using UD_Bones_Folder.Mod.BonesSystem;
+using UD_Bones_Folder.Mod.Logging;
 using UD_Bones_Folder.Mod.OsseousAsh;
 using UD_Bones_Folder.Mod.UI;
 
 using XRL;
 using XRL.World;
+using XRL.World.Effects;
 using XRL.World.Parts;
 
 namespace UD_Bones_Folder.Mod
@@ -26,13 +30,184 @@ namespace UD_Bones_Folder.Mod
     [Serializable]
     public class SaveBonesJSON
         : SaveGameJSON
-        , IBonesFileElement
+        , IBonesFile<SaveBonesJSON>
         , IDisposable
     {
-        [JsonIgnore]
-        public static string FileName => $"{BonesManager.BonesFileName}.json";
+        #region Pooled
 
-        [JsonProperty(nameof(ID))] private string _ID // Base class member
+        [JsonIgnore]
+        protected static readonly ConcurrentBag<SaveBonesJSON> UnusedPool = new();
+
+        [JsonIgnore]
+        protected bool Pooled;
+
+        public static SaveBonesJSON Get()
+        {
+            lock (UnusedPool)
+            {
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse();
+            }
+        }
+
+        protected SaveBonesJSON Reuse()
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics()} not in pool");
+
+            Pooled = false;
+            return this;
+        }
+
+        public virtual void OnDispose()
+        {
+            ID = null;
+
+            IsYou = null;
+            Handle = null;
+
+            InfoVersion = 0;
+            SaveVersion = 0;
+            GameVersion = null;
+            ModVersion = null;
+            SaveTimeValue = 0L;
+
+            Name = null;
+            Level = 0;
+            GenoSubType = null;
+            GameMode = null;
+            CharIcon = null;
+            FColor = default;
+            DColor = default;
+            Location = null;
+            InGameTime = null;
+            Turn = 0;
+            SaveTime = null;
+
+            ZoneID = null;
+            DeathReason = null;
+
+            GenotypeName = null;
+            SubtypeName = null;
+            Blueprint = null;
+
+            BonesSpec = null;
+
+            Downloaded = null;
+
+            BonesStats = null;
+
+            _Size = null;
+
+            CharIconSwapped = false;
+            OriginalCharIcon = null;
+
+            ModsEnabled = null;
+            EnabledMods = null;
+        }
+
+        public void Dispose()
+        {
+            OnDispose();
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+
+        #region Pooled Getters
+
+        public static SaveBonesJSON GetDummy(BonesManagement.VisibilityModes VisibilityMode)
+        {
+            var bonesJSON = Get();
+            bonesJSON.IsYou = true;
+            bonesJSON.Handle = $"A Highlight Entropic Being";
+
+            bonesJSON.ID = Guid.Empty.ToString();
+
+            bonesJSON.SaveVersion = XRLGame.SaveVersion;
+            bonesJSON.GameVersion = typeof(MainMenu).Assembly.GetName().Version.ToString();
+            bonesJSON.ModVersion = Utils.ThisMod.Manifest.Version.ToString();
+
+            bonesJSON.Name = $"Bones That Are Yet To Exist";
+            bonesJSON.Level = 0;
+            bonesJSON.GameMode = VisibilityMode.ToString();
+            bonesJSON.CharIcon = "Mutations/amnesia.bmp";
+            bonesJSON.FColor = 'K';
+            bonesJSON.DColor = 'B'; //LocationType.TypeColor()[0];
+
+            bonesJSON.Location = $"A yet to be played run";
+            bonesJSON.InGameTime = $"{0:D2}:{0:D2}:{0:D2}";
+            bonesJSON.Turn = 0;
+
+            var now = DateTime.Now.ToUniversalTime();
+            bonesJSON.SaveTimeValue = now.Ticks;
+            bonesJSON.SaveTime = $"{now.ToLocalTime().ToLongDateString()} at {now.ToLocalTime().ToLongTimeString()}";
+
+            bonesJSON.ZoneID = "BonesWorld.11.22.1.1.10";
+
+            bonesJSON.DeathReason = $"They don't exist yet";
+            bonesJSON.GenotypeName = "Future";
+            bonesJSON.SubtypeName = "Bones";
+            bonesJSON.Blueprint = "Humanoid";
+
+            return bonesJSON;
+        }
+
+        public static async Task<SaveBonesJSON> GetAsync(
+            XRLGame Game,
+            IDeathEvent E,
+            GameObject LunarRegent
+            )
+        {
+            var bonesJSON = Get();
+
+            using var setBatch = PooledBatch.GetWith(
+                delegate ()
+                {
+                    bonesJSON.Handle = Configuration.Instance?.Handle ?? Configuration.DefaultHandle;
+                    bonesJSON.ModVersion = Utils.ThisMod.Manifest.Version.ToString();
+                    var localTimeNow = DateTime.Now;
+                    bonesJSON.SaveTimeValue = localTimeNow.ToUniversalTime().Ticks;
+                    bonesJSON.SaveTime = $"{localTimeNow.ToLongDateString()} at {localTimeNow.ToLongTimeString()}";
+                },
+                () => bonesJSON.SetGame(Game),
+                () => bonesJSON.SetDeathEvent(E, LunarRegent),
+                () => bonesJSON.SetLunarRegent(LunarRegent));
+
+            await setBatch;
+
+            return bonesJSON;
+        }
+
+        public static SaveBonesJSON Get(string JSON)
+        {
+            var bonesJSON = Get();
+            JsonConvert.PopulateObject(JSON, bonesJSON);
+            return bonesJSON;
+        }
+
+        public static async Task<SaveBonesJSON> GetAsync(string FilePath)
+            => await File.ExistsAsync(FilePath)
+            ? Get(await File.ReadAllTextAsync(FilePath))
+            : null
+            ;
+
+        #endregion
+        #endregion
+        #region Instance Fields/Properties
+
+        [JsonIgnore]
+        string IBonesFile.FileName => BonesManager.BonesInfoName;
+        [JsonIgnore]
+        string IBonesFile.Extension => BonesManager.JsonExt;
+
+        [JsonProperty(nameof(ID))]
+        private string _ID // Base class member
         {
             get => ID;
             set => ID = value;
@@ -62,8 +237,8 @@ namespace UD_Bones_Folder.Mod
             set => GameVersion = value;
         }
 
-        [JsonProperty] public string ModVersion;
-        [JsonProperty] public long SaveTimeValue;
+        [JsonProperty] public string ModVersion; // remove?
+        [JsonProperty] public long SaveTimeValue; // Work out how to convert to sequelize TS
 
         [JsonProperty(nameof(Name))] // Base class member
         private string _Name
@@ -79,7 +254,7 @@ namespace UD_Bones_Folder.Mod
             set => Level = value;
         }
 
-        [JsonProperty(nameof(GenoSubType))] // Base class member
+        [JsonProperty(nameof(GenoSubType))] // Base class member // remove
         private string _GenoSubType
         {
             get => GenoSubType;
@@ -142,7 +317,7 @@ namespace UD_Bones_Folder.Mod
             set => SaveTime = value;
         }
 
-        [JsonProperty] public string ZoneID;
+        [JsonProperty] public string ZoneID; // Remove?
         [JsonProperty] public string DeathReason;
 
         [JsonProperty] public string GenotypeName;
@@ -157,7 +332,8 @@ namespace UD_Bones_Folder.Mod
         [JsonProperty] public BonesStats BonesStats;
 
         [JsonProperty(nameof(Size))] private long? _Size;
-        [JsonIgnore] public long Size
+        [JsonIgnore]
+        public long Size
         {
             get => _Size.GetValueOrDefault();
             set => _Size = value;
@@ -169,122 +345,142 @@ namespace UD_Bones_Folder.Mod
         // [JsonIgnore] private List<string> _ModsEnabled; // Base class member; to remember it exists
         [JsonProperty] public ModRecordSet EnabledMods;
 
-        [JsonIgnore] public string BonesID
+        [JsonIgnore]
+        string IBonesElement.ID
         {
-            get => ID;
-            set => ID = value;
+            get => _ID;
+            set => _ID = value;
         }
+
+        #endregion
 
         public SaveBonesJSON()
             : base()
         {
-            InfoVersion = 2;
+            InfoVersion = 3;
         }
 
-        public static SaveBonesJSON DummyBonesJSON(BonesManagement.VisibilityModes VisibilityMode)
-            => new()
-            {
-                IsYou = true,
-                Handle = $"A Highlight Entropic Being",
-                SaveVersion = XRLGame.SaveVersion,
-                GameVersion = typeof(MainMenu).Assembly.GetName().Version.ToString(),
-                ID = Guid.Empty.ToString(),
-                Name = $"Bones That Are Yet To Exist",
-                Level = 0,
-                GenoSubType = "Future Bones",
-                GameMode = VisibilityMode.ToString(),
-                CharIcon = "Mutations/amnesia.bmp",
-                FColor = 'K',
-                DColor = 'B', //LocationType.TypeColor()[0],
-
-                Location = $"A yet to be played run",
-                InGameTime = $"{0:D2}:{0:D2}:{0:D2}",
-                Turn = 0,
-                SaveTime = $"{DateTime.Now.ToLongDateString()} at {DateTime.Now.ToLongTimeString()}",
-                EnabledMods = ModRecordSet.NewEmpty(),
-
-                ModVersion = Utils.ThisMod.Manifest.Version.ToString(),
-
-                SaveTimeValue = DateTime.Now.ToUniversalTime().Ticks,
-
-                ZoneID = "BonesWorld.11.22.1.1.10",
-
-                BonesSpec = new BonesSpec(),
-                BonesStats = new(),
-
-                DeathReason = $"They don't exist yet",
-                GenotypeName = "Future",
-                SubtypeName = "Bones",
-                Blueprint = "Humanoid",
-            }
-            ;
-
-        public static SaveBonesInfo CreateInfoFrom(
-            SaveBonesJSON SaveBonesJSON,
+        public static SaveBonesInfo GetInfoFrom(
+            SaveBonesJSON BonesJSON,
             string Directory,
             long SaveSize,
             bool IsDummy = false
             )
         {
             string saveSize = ((int)SaveSize).FormatBytes();
-            if (SaveBonesJSON == null)
-            {
-                return new SaveBonesInfo
-                {
-                    Name = "Corrupt info file".Colored("R"),
-                    Size = $"Total size: {saveSize}",
-                    Info = "",
-                    Directory = Directory
-                };
-            }
+            if (BonesJSON == null)
+                return SaveBonesInfo.Get(
+                    Name: "Corrupt info file".Colored("R"),
+                    Size: $"Total size: {saveSize}",
+                    Info: "",
+                    Directory: Directory);
 
-            DateTime saveTimeValue = SaveBonesInfo.GetSaveTime(SaveBonesJSON);
-
-            /*SaveBonesJSON.BonesSpec ??= new BonesSpec
-            {
-                Level = SaveBonesJSON.Level,
-                ZoneID = SaveBonesJSON.ZoneID,
-            };*/
-
-            return new SaveBonesInfo
-            {
-                JSON = SaveBonesJSON,
-                Directory = Directory,
-                Size = $"Total size: {saveSize}",
-                ID = SaveBonesJSON.ID,
-                Version = SaveBonesJSON.GameVersion,
-                Name = SaveBonesJSON.Name,
-                Description = $"Level {SaveBonesJSON.Level} {SaveBonesJSON.GenoSubType}",// [{json.GameMode}]",
-                Info = $"{SaveBonesJSON.Location}, {SaveBonesJSON.InGameTime} turn {SaveBonesJSON.Turn}",
-                SaveTime = SaveBonesInfo.GetSaveTimeString(SaveBonesJSON),
-
-                SaveTimeValue = saveTimeValue,
-
-                IsDummy = IsDummy,
-            };
+            return SaveBonesInfo.Get(BonesJSON, Directory, saveSize, IsDummy);
         }
 
-        public static SaveBonesInfo CreateInfoFrom(
-            SaveBonesJSON SaveBonesJSON,
+        public static SaveBonesInfo GetInfoFrom(
+            SaveBonesJSON BonesJSON,
             IBonesSource BonesSource
             )
-            => CreateInfoFrom(
-                    SaveBonesJSON: SaveBonesJSON,
+            => GetInfoFrom(
+                    BonesJSON: BonesJSON,
                     Directory: BonesSource.SourceID,
-                    SaveSize: SaveBonesJSON.Size)
+                    SaveSize: BonesJSON.Size)
                 .AddSource(BonesSource)
             ;
 
-        public SaveBonesInfo CreateInfoWithSource(IBonesSource BonesSource)
-            => CreateInfoFrom(
-                SaveBonesJSON: this,
+        public SaveBonesInfo GetInfoWithSource(IBonesSource BonesSource)
+            => GetInfoFrom(
+                BonesJSON: this,
                 BonesSource: BonesSource)
+            ;
+
+        public static string GetGenoSubtype(SaveBonesJSON SaveBonesJSON)
+            => Utils.DelimitedNotNullAggregator(SaveBonesJSON?.GenotypeName, SaveBonesJSON?.SubtypeName, " ")
+            ;
+
+        public string GetGenoSubtype()
+            => GetGenoSubtype(this)
             ;
 
         public virtual SaveBonesJSON MarkAsOnline(Host Host)
         {
             Downloaded = true;
             return this;
+        }
+
+        protected virtual void SetGame(XRLGame Game)
+        {
+            var timeSpan = TimeSpan.FromTicks(Game._walltime);
+            SaveVersion = XRLGame.SaveVersion;
+            GameVersion = Game.GetType().Assembly.GetName().Version.ToString();
+            ID = Game.GameID;
+            GameMode = Game.GetStringGameState("GameMode", "Classic");
+            InGameTime = $"{timeSpan.Hours:D2}:{timeSpan.Minutes:D2}:{timeSpan.Seconds:D2}";
+            Turn = Game.Turns;
+        }
+
+        protected virtual void SetDeathEvent(IDeathEvent E, GameObject LunarRegent)
+        {
+            string deathReason = E.Reason.MakeDeathReasonThirdPersion();
+            DeathReason = deathReason.StartReplace().AddObject(LunarRegent).ToString();
+        }
+
+        protected virtual void SetLunarRegent(GameObject LunarRegent)
+        {
+            using (Utils.ScopeDisposed<GameObject>.Get(() => LunarRegent.DeepCopy(), out var lunarRegent, go => go?.Obliterate()))
+            {
+                lunarRegent.RestorePristineHealth();
+                lunarRegent.RemoveEffect<LiquidStained>();
+                lunarRegent.RemoveEffect<LiquidCovered>();
+                lunarRegent.Render.Visible = true;
+                lunarRegent.SetIntProperty("NoStatusColor", 1);
+
+                string lunarRegentName = LunarRegent.GetDisplayName(
+                    Context: nameof(SaveBonesJSON),
+                    AsIfKnown: true,
+                    NoConfusion: true,
+                    Short: true,
+                    Reference: true);
+
+                Name = lunarRegentName;
+
+                var render = new BonesRender(lunarRegent.RenderForUI(nameof(SaveBonesInfo), true), HFlip: true);
+
+                var colorChars = render.GetColorChars();
+                var tileColor = colorChars.foreground;
+                var detailColor = colorChars.detail;
+
+                CharIcon = render.GetTile();
+                FColor = tileColor;
+                DColor = detailColor;
+            }
+
+            var zone = LunarRegent.CurrentZone;
+            ZoneID = zone.ZoneID;
+
+            var terrainObjectBlueprint = zone.GetTerrainObject()?.Blueprint ?? "strange terrain";
+            string zoneTerrainType = BonesSpec.GetApproxDepth(zone.Z) switch
+            {
+                >= BonesSpec.ApproxDepth.Abyssal => "deep underground",
+                > BonesSpec.ApproxDepth.Surface => $"subterranian {terrainObjectBlueprint}",
+                BonesSpec.ApproxDepth.Surface => terrainObjectBlueprint,
+                _ => $"{terrainObjectBlueprint} sky",
+            };
+
+            string location = null;
+            if (zone.Z != 10)
+                location += $"{zoneTerrainType}, ";
+
+            Level = LunarRegent.Statistics["Level"].Value;
+
+            Location = $"{location}{LoreGenerator.GenerateLandmarkDirectionsTo(ZoneID, The.Game.AlternateStart)}";
+
+            _ = LunarRegent.GetGenoSubType(out var genotype, out var subtype);
+            GenotypeName = genotype;
+            SubtypeName = subtype;
+
+            Blueprint = LunarRegent.Blueprint;
         }
 
         public bool IsCharIconSwapped()
@@ -322,14 +518,18 @@ namespace UD_Bones_Folder.Mod
             }
         }
 
-        public async Task HotSwapCharIconAsync(Task EitherSideOf)
+        public async Task BeforeAfterWrite(Func<Task> EitherSideOf)
+            => await HotSwapCharIconAsync(EitherSideOf)
+            ;
+
+        public async Task HotSwapCharIconAsync(Func<Task> EitherSideOf)
         {
             bool swappedIcon = IsCharIconSwapped();
             if (swappedIcon)
                 HotSwapCharIcon();
             try
             {
-                await EitherSideOf;
+                await EitherSideOf();
             }
             finally
             {
@@ -353,7 +553,7 @@ namespace UD_Bones_Folder.Mod
 
             Other.Name = Name;
             Other.Level = Level;
-            Other.GenoSubType = null;
+            // Other.GenoSubType = null;
             Other.GameMode = GameMode;
             Other.CharIcon = IsCharIconSwapped() ? OriginalCharIcon : CharIcon;
             Other.FColor = FColor;
@@ -370,96 +570,42 @@ namespace UD_Bones_Folder.Mod
             Other.SubtypeName = SubtypeName;
             Other.Blueprint = Blueprint;
 
-            Other.BonesSpec = new(BonesSpec);
-
             Other.Downloaded = Downloaded;
-
-            Other.BonesStats = new(BonesStats);
 
             Other._Size = _Size;
 
             Other.CharIconSwapped = CharIconSwapped;
             Other.OriginalCharIcon = OriginalCharIcon;
 
-            Other.ModsEnabled = null;
-            Other.EnabledMods = new(EnabledMods);
+            // Other.BonesSpec = new(BonesSpec);
+            // Other.BonesStats = new(BonesStats);
+            // Other.ModsEnabled = null;
+            // Other.EnabledMods = new(EnabledMods);
 
             return Other;
         }
 
-        public SaveBonesJSON CloneForUpload(
-            out BonesSpec BonesSpec,
-            out BonesStats BonesStats,
-            out ModRecordSet EnabledMods
-            )
-        {
-            var bonesJSON = CopyTo(new());
-            BonesSpec = bonesJSON.BonesSpec;
-            BonesStats = bonesJSON.BonesStats;
-            EnabledMods = bonesJSON.EnabledMods;
-
-            BonesSpec.ID = bonesJSON.BonesID;
-            BonesStats.ID = bonesJSON.BonesID;
-            EnabledMods.ID = bonesJSON.BonesID;
-
-            bonesJSON.BonesSpec = null;
-            bonesJSON.BonesStats = null;
-            bonesJSON.EnabledMods = null;
-
-            bonesJSON._Size = null;
-
-            return bonesJSON;
-        }
-
         public SaveBonesJSON Clone()
-            => CopyTo(new())
+            => CopyTo(Get())
             ;
 
-        public void Dispose()
+        public SaveBonesJSON FromJToken(JToken JToken)
         {
-            ID = null;
-
-            IsYou = null;
-            Handle = null;
-
-            InfoVersion = 0;
-            SaveVersion = 0;
-            GameVersion = null;
-            ModVersion = null;
-            SaveTimeValue = 0L;
-
-            Name = null;
-            Level = 0;
-            GenoSubType = null;
-            GameMode = null;
-            CharIcon = null;
-            FColor = default;
-            DColor = default;
-            Location = null;
-            InGameTime = null;
-            Turn = 0;
-            SaveTime = null;
-
-            ZoneID = null;
-            DeathReason = null;
-
-            GenotypeName = null;
-            SubtypeName = null;
-            Blueprint = null;
-
-            BonesSpec = null;
-
-            Downloaded = null;
-
-            BonesStats = null;
-
-            _Size = null;
-
-            CharIconSwapped = false;
-            OriginalCharIcon = null;
-
-            ModsEnabled = null;
-            EnabledMods = null;
+            OnDispose();
+            try
+            {
+                JsonConvert.PopulateObject(JToken.ToString(), this);
+            }
+            catch (Exception x)
+            {
+                Utils.Error($"Failed to populate {GetType()?.ToStringWithGenerics() ?? "MISSING_TYPE"}", x);
+                Utils.Log(JToken.ToString());
+            }
+            return this;
         }
+
+        public async Task WriteToFileAsync(string FilePath)
+            => await File.WriteAllTextAsync(FilePath, JsonConvert.SerializeObject(this, Formatting.Indented))
+            ;
     }
 }

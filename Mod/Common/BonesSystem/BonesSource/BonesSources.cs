@@ -57,13 +57,12 @@ namespace UD_Bones_Folder.Mod.BonesSystem
 
         public static BonesSources GetFromPool()
         {
-            if (UnusedPool.TryTake(out var result))
-            {
-                result.Reuse();
-                return result;
-            }
+            if (!UnusedPool.TryTake(out var result))
+                return new BonesSources() { Pooled = true };
 
-            return new BonesSources();
+            result.Reuse();
+            return result;
+
         }
 
         public static BonesSources GetFromPoolFilledWith(IEnumerable<IBonesSource> items)
@@ -186,7 +185,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         }
 
         private ScopeDisposedList<T> GetBonesFileElementFromPool<T>(Predicate<T> Where = null)
-            where T : IBonesFileElement
+            where T : IBonesElement
         {
             var resultTypes = new Dictionary<string, IBonesSource.SourceType>();
             var resultIDs = new Dictionary<string, T>();
@@ -216,7 +215,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                     if (Where?.Invoke(bonesElement) is false)
                         continue;
 
-                    string bonesID = bonesElement.BonesID;
+                    string bonesID = bonesElement.ID;
                     if (resultTypes.TryGetValue(bonesID, out var type))
                         if (CheckTypePriority(type, source.Type))
                             continue;
@@ -388,37 +387,73 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 yield return source;
         }
 
-        public bool TryGetBestSource(string BonesID, out IBonesSource BestSource)
-            => (BestSource = GetBestSource(BonesID)) != null
+        public bool TryGetBestSource(string ID, out IBonesSource BestSource)
+            => (BestSource = GetBestSource(ID)) != null
             ;
 
-        public async Task<SaveBonesInfo> GetBonesInfoAsync(string BonesID)
+        public async Task<T> GetFromBestBonesSourceAsync<T>(
+            string ID,
+            Func<IBonesSource, string, Task<T>> Delegate
+            )
+            where T : class, new()
         {
-            if (!TryGetBestSource(BonesID, out var bestSource))
+            if (!TryGetBestSource(ID, out var bestSource))
                 return null;
 
-            return await bestSource.LoadInfoAsync(BonesID);
+            return await Delegate?.Invoke(bestSource, ID);
         }
 
-        public SaveBonesInfo GetBonesInfo(string BonesID)
+        public T GetFromBestBonesSource<T>(
+            string ID,
+            Func<IBonesSource, string, T> Delegate
+            )
+            where T : class, new()
         {
-            if (!TryGetBestSource(BonesID, out var bestSource))
+            if (!TryGetBestSource(ID, out var bestSource))
                 return null;
 
-            return bestSource.LoadInfo(BonesID);
+            return Delegate?.Invoke(bestSource, ID);
         }
 
-        public async Task<BonesSavGz> GetBonesSavGzAsync(string BonesID)
-        {
-            if (!TryGetBestSource(BonesID, out var bestSource))
-                return null;
+        public async Task<SaveBonesInfo> GetBonesInfoAsync(string ID)
+            => await GetFromBestBonesSourceAsync(ID, (BestSource, ID) => BestSource.LoadInfoAsync(ID))
+            ;
 
-            return await bestSource.LoadSavGzAsync(BonesID);
-        }
+        public SaveBonesInfo GetBonesInfo(string ID)
+            => GetFromBestBonesSource(ID, (BestSource, ID) => BestSource.LoadInfo(ID))
+            ;
 
-        public BonesSavGz GetBonesSavGz(string BonesID)
-            => GetBonesSavGzAsync(BonesID)
+        public async Task<BonesSavGz> GetBonesSavGzAsync(string ID)
+            => await GetFromBestBonesSourceAsync(ID, (BestSource, ID) => BestSource.LoadSavGzAsync(ID))
+            ;
+
+        public BonesSavGz GetBonesSavGz(string ID)
+            => GetBonesSavGzAsync(ID)
                 .WaitResult()
+            ;
+
+        public async Task<BonesSpec> GetBonesSpecAsync(string ID)
+            => await GetFromBestBonesSourceAsync(ID, (BestSource, ID) => BestSource.LoadSpecAsync(ID))
+            ;
+
+        public BonesSpec GetBonesSpec(string ID)
+            => GetFromBestBonesSource(ID, (BestSource, ID) => BestSource.LoadSpec(ID))
+            ;
+
+        public async Task<BonesStats> GetBonesStatsAsync(string ID)
+            => await GetFromBestBonesSourceAsync(ID, (BestSource, ID) => BestSource.LoadStatsAsync(ID))
+            ;
+
+        public BonesStats GetBonesStats(string ID)
+            => GetFromBestBonesSource(ID, (BestSource, ID) => BestSource.LoadStats(ID))
+            ;
+
+        public async Task<ModRecordSet> GetModConfigAsync(string ID)
+            => await GetFromBestBonesSourceAsync(ID, (BestSource, ID) => BestSource.LoadModConfigAsync(ID))
+            ;
+
+        public ModRecordSet GetModConfig(string ID)
+            => GetFromBestBonesSource(ID, (BestSource, ID) => BestSource.LoadModConfig(ID))
             ;
 
         public SaveBonesInfo GetRandomWeightedBonesInfoMatchingSpec(BonesSpec PlayerSpec, Random Rnd = null)
@@ -433,16 +468,49 @@ namespace UD_Bones_Folder.Mod.BonesSystem
             : null
             ;
 
-        public IEnumerable<KeyValuePair<IBonesSource, ActionResult>> SaveBones(SaveBonesJSON BonesJSON, BonesSavGz BonesSavGz)
+        private static async Task<KeyValuePair<IBonesSource, ActionResult>> GetSourceSaveBonesPairAsync(
+            IBonesSource Source,
+            BonesRecord BonesRecord,
+            BonesSavGz BonesSavGz
+            )
+            => new KeyValuePair<IBonesSource, ActionResult>(Source, await Source.SaveBonesAsync(BonesRecord, BonesSavGz))
+            ;
+
+        [RegisterMethodForDebug(true)]
+        public async Task<IEnumerable<KeyValuePair<IBonesSource, ActionResult>>> SaveBonesAsync(BonesRecord BonesRecord, BonesSavGz BonesSavGz)
         {
+            using var indent = new Indent();
+            Debug.LogTypeMethod(
+                Indent: indent[1],
+                ArgPairs: new Debug.ArgPair[]
+                {
+                    Debug.Arg(nameof(BonesRecord), BonesRecord.GetNullString()),
+                    Debug.Arg(nameof(BonesSavGz), BonesSavGz.GetNullString()),
+                });
+
             if (BonesSavGz.TryEnsureSavable())
             {
-                foreach (var source in this)
-                    yield return new(source, source.SaveBones(BonesJSON, BonesSavGz));
+                using var saveBatch = PooledBatch<KeyValuePair<IBonesSource, ActionResult>>.GetWith(this.Select(source => GetSourceSaveBonesPairAsync(source, BonesRecord, BonesSavGz)));
+                
+                try
+                {
+                    return (await saveBatch).Select(e => { Debug.Log(e.Result.Key?.DisplayName?.Strip() ?? "MISSING_SOURCE", e.Result.Value, Indent: indent[2]); return e.Result; });
+                }
+                catch (Exception x)
+                {
+                    Utils.Error($"Failed to {nameof(SaveBonesAsync)}", x);
+                }
             }
             else
                 throw new InvalidOperationException($"{nameof(BonesSavGz)} failed to convert to writable format");
+
+            Debug.CheckNah($"Fell Through!", Indent: indent[2]);
+            return Enumerable.Empty<KeyValuePair<IBonesSource, ActionResult>>();
         }
+
+        public IEnumerable<KeyValuePair<IBonesSource, ActionResult>> SaveBones(BonesRecord BonesRecord, BonesSavGz BonesSavGz)
+            => SaveBonesAsync(BonesRecord, BonesSavGz).WaitResult()
+            ;
 
         public string GetSourceTypesColorString(bool IncludeAdditionalPips = true)
         {

@@ -14,12 +14,11 @@ using UD_Bones_Folder.Mod.OsseousAsh;
 namespace UD_Bones_Folder.Mod
 {
     [HasRegisterMethodForDebug]
-    public class PooledBatch<T> : PooledList<PooledBatch<T>.BatchEntry>, INotifyCompletion
+    public class PooledBatch : PooledList<PooledBatch.BatchEntry>, INotifyCompletion
     {
         public class BatchEntry
         {
-            public Task<T> Task;
-            public T Result;
+            public Task Task;
             public Exception Exception;
 
             private bool _Cancelled;
@@ -43,7 +42,7 @@ namespace UD_Bones_Folder.Mod
 
                 try
                 {
-                    Result = await Task;
+                    await Task;
                 }
                 catch (Exception x)
                 {
@@ -60,13 +59,7 @@ namespace UD_Bones_Folder.Mod
                 }
             }
 
-            public static explicit operator T(BatchEntry Operand)
-                => Operand != null
-                ? Operand.Result
-                : default
-                ;
-
-            public static explicit operator Task<T>(BatchEntry Operand)
+            public static explicit operator Task(BatchEntry Operand)
                 => Operand != null
                 ? Operand.Task
                 : default
@@ -80,7 +73,7 @@ namespace UD_Bones_Folder.Mod
         }
 
         private static readonly object _UnusedPoolLock = new();
-        protected static ConcurrentBag<PooledBatch<T>> UnusedPool = new();
+        protected static ConcurrentBag<PooledBatch> UnusedPool = new();
 
         protected bool Pooled;
 
@@ -88,28 +81,27 @@ namespace UD_Bones_Folder.Mod
         
         private Action _Continuation;
 
-        public PooledBatch(params Task<T>[] Tasks)
+        public PooledBatch(params Task[] Tasks)
             : base(Tasks.IteratorSafe().Select(t => new BatchEntry { Task = t }).ToArray())
         { }
 
-        [RegisterMethodForDebug]
-        protected static PooledBatch<T> GetFromPool()
+        [RegisterMethodForDebug(false)]
+        protected static PooledBatch GetFromPool()
         {
             using var indent = new Indent();
             Debug.LogTypeMethod(indent[1]);
             lock (_UnusedPoolLock)
             {
-                if (UnusedPool.TryTake(out var result))
-                {
-                    result.Reuse();
-                    return result;
-                }
+                if (!UnusedPool.TryTake(out var result))
+                    return new PooledBatch() { Pooled = true };
+
+                result.Reuse();
+                return result;
             }
-            return new PooledBatch<T>();
         }
 
-        [RegisterMethodForDebug]
-        public static PooledBatch<T> GetWith(IEnumerable<Task<T>> Tasks)
+        [RegisterMethodForDebug(false)]
+        public static PooledBatch GetWith(IEnumerable<Task> Tasks)
         {
             using var indent = new Indent();
             Debug.LogTypeMethod(
@@ -128,7 +120,7 @@ namespace UD_Bones_Folder.Mod
             }
             catch (Exception x)
             {
-                Utils.Error($"{typeof(PooledBatch<T>).ToStringWithGenerics()} failed to {nameof(GetWith)}", x);
+                Utils.Error($"{typeof(PooledBatch).ToStringWithGenerics()} failed to {nameof(GetWith)}", x);
                 return batch;
             }
             finally
@@ -141,11 +133,19 @@ namespace UD_Bones_Folder.Mod
             }
         }
 
-        public static PooledBatch<T> GetWith(params Task<T>[] Tasks)
+        public static PooledBatch GetWith(params Task[] Tasks)
             => GetWith(Tasks.IteratorSafe())
             ;
 
-        public PooledBatch<T> GetAwaiter()
+        public static PooledBatch GetWith(IEnumerable<Action> Actions)
+            => GetWith(Actions.IteratorSafe().Select(Task.Factory.StartNew))
+            ;
+
+        public static PooledBatch GetWith(params Action[] Actions)
+            => GetWith(Actions.IteratorSafe())
+            ;
+
+        public PooledBatch GetAwaiter()
             => this
             ;
 
@@ -188,7 +188,7 @@ namespace UD_Bones_Folder.Mod
         protected void Reuse()
         {
             if (!Pooled)
-                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics() ?? nameof(PooledBatch<T>)} not in pool");
+                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics() ?? nameof(PooledBatch)} not in pool");
 
             Pooled = false;
         }

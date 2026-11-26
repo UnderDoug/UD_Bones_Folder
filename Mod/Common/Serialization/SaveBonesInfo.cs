@@ -37,13 +37,14 @@ using UD_Bones_Folder.Mod.Logging;
 using Debug = UD_Bones_Folder.Mod.Logging.Debug;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Collections.Concurrent;
 
 namespace UD_Bones_Folder.Mod
 {
     [Serializable]
     public class SaveBonesInfo
         : SaveGameInfo
-        , IBonesFileElement
+        , IBonesElement
         , IComparable<SaveBonesInfo>
         , IDisposable
         , IVomitable<SaveBonesInfo>
@@ -68,6 +69,100 @@ namespace UD_Bones_Folder.Mod
                 new MethodRegistryEntry(DebugMethodRegistry.GetAsyncMethod(typeof(SaveBonesInfo), nameof(RestoreModsLoadedAsync)), false)
             );
         }
+        #endregion
+        #region Pooled
+
+        [JsonIgnore]
+        protected static readonly ConcurrentBag<SaveBonesInfo> UnusedPool = new();
+
+        [JsonIgnore]
+        protected bool Pooled;
+
+        public static SaveBonesInfo Get()
+        {
+            lock (UnusedPool)
+            {
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse();
+            }
+        }
+
+        protected SaveBonesInfo Reuse()
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {GetType()?.ToStringWithGenerics()} not in pool");
+
+            Pooled = false;
+            return this;
+        }
+
+        public void Dispose()
+        {
+            ID = null;
+            Name = null;
+            Description = null;
+            SaveTime = null;
+            Info = null;
+            Version = null;
+            JSON = null;
+            Directory = null;
+            Size = null;
+
+            _BonesSources?.Dispose();
+            _BonesSources = null;
+
+            _ModsDiffer?.Dispose();
+
+            _Spec?.Dispose();
+            _Stats?.Dispose();
+            _EnabledMods?.Dispose();
+
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+
+        #region Pooled Getters
+
+        public static SaveBonesInfo Get(
+            string Name,
+            string Size,
+            string Info,
+            string Directory
+            )
+        {
+            var bonesInfo = Get();
+            bonesInfo.Name = Name;
+            bonesInfo.Size = Size;
+            bonesInfo.Info = Info;
+            bonesInfo.Directory = Directory;
+            return bonesInfo;
+        }
+
+        public static SaveBonesInfo Get(
+            SaveBonesJSON JSON,
+            string Directory,
+            string Size,
+            bool IsDummy = false
+            )
+        {
+            var bonesInfo = Get(JSON.Name, Size, $"{JSON.Location}, {JSON.InGameTime} turn {JSON.Turn}", Directory);
+            bonesInfo.JSON = JSON;
+            bonesInfo.ID = JSON.ID;
+            bonesInfo.Version = JSON.GameVersion;
+            bonesInfo.Description = $"Level {JSON.Level} {JSON.GetGenoSubtype()}";
+            bonesInfo.SaveTime = GetSaveTimeString(JSON);
+            bonesInfo.SaveTimeValue = GetSaveTime(JSON);
+            bonesInfo.IsDummy = IsDummy;
+            return bonesInfo;
+        }
+
+        #endregion
         #endregion
 
         public class SaveBonesInfoComparer : IComparer<SaveBonesInfo>
@@ -105,11 +200,6 @@ namespace UD_Bones_Folder.Mod
         }
 
         public static Configuration Config => Configuration.Instance;
-
-        public static string Sav => $"{BonesManager.BonesFileName}.sav";
-        public static string SavGz => $"{Sav}.gz";
-        public static string SavGzBak => $"{SavGz}.bak";
-        public static string Json => SaveBonesJSON.FileName;
 
         public static SaveBonesInfoComparer SaveBonesInfoComparerDescending = new SaveBonesInfoComparer(Ascending: true);
 
@@ -181,35 +271,33 @@ namespace UD_Bones_Folder.Mod
         public string GenotypeName => JSON?.GenotypeName ?? "Human";
         public string SubtypeName => JSON?.SubtypeName ?? "Adventurer";
 
-        public BonesSpec BonesSpec
+        private BonesSpec _Spec;
+        public BonesSpec Spec
         {
-            get
-            {
-                if (JSON == null)
-                    return null;
+            get => !IsDummy
+                ? _Spec ??= BonesSources.GetBonesSpec(ID)
+                : BonesSpec.Dummy
+                ;
 
-                return JSON.BonesSpec ??= new();
-            }
-            protected set
+            set
             {
-                if (JSON != null)
-                    JSON.BonesSpec = value;
+                if (!IsDummy)
+                    _Spec = value;
             }
         }
 
+        private BonesStats _Stats;
         public BonesStats Stats
         {
-            get
-            {
-                if (JSON == null)
-                    return null;
+            get => !IsDummy
+                ? _Stats ??= BonesSources.GetBonesStats(ID)
+                : BonesStats.Dummy
+                ;
 
-                return JSON.BonesStats ??= new();
-            }
-            protected set
+            set
             {
-                if (JSON != null)
-                    JSON.BonesStats = value;
+                if (!IsDummy)
+                    _Stats = value;
             }
         }
 
@@ -218,19 +306,18 @@ namespace UD_Bones_Folder.Mod
             || !GameObjectFactory.Factory.HasBlueprint(JSON?.Blueprint ?? "MISSING_BLUEPRINT")
             ;
 
+        private ModRecordSet _EnabledMods;
         public ModRecordSet EnabledMods
         {
-            get
-            {
-                if (JSON == null)
-                    return null;
+            get => !IsDummy
+                ? _EnabledMods ??= BonesSources.GetModConfig(ID)
+                : ModRecordSet.Dummy
+                ;
 
-                return JSON.EnabledMods ??= new();
-            }
-            protected set
+            set
             {
-                if (JSON != null)
-                    JSON.EnabledMods = value;
+                if (!IsDummy)
+                    _EnabledMods = value;
             }
         }
 
@@ -258,13 +345,14 @@ namespace UD_Bones_Folder.Mod
         public string BonesBakDisplay
         {
             get {
+                string savGzBak = $"{BonesManager.SavGzName}.bak";
                 if (BonesSources.FirstOrDefault(bs => bs is BonesFolder bf && bf.IsPreferredLocation) is BonesFolder bonesFolder)
-                    return BonesFolder.SanitizePathForDisplay(bonesFolder.CombinePath(SavGzBak));
-                return SavGzBak;
+                    return BonesFolder.SanitizePathForDisplay(bonesFolder.CombinePath(savGzBak));
+                return savGzBak;
             }
         }
 
-        public string TaggedDisplayDirectory => BonesSources.GetBestSource(BonesID).DisplayName;
+        public string TaggedDisplayDirectory => BonesSources.GetBestSource(ID).DisplayName;
 
         public bool IsDummy;
 
@@ -283,18 +371,19 @@ namespace UD_Bones_Folder.Mod
             ;
 
         protected bool? _IsBlocked;
-        public bool IsBlocked => _IsBlocked ??= ServerUtils.IsBonesBlocked(ID);
+        public bool IsBlocked => _IsBlocked ??= ServerUtils.IsBonesBlocked(base.ID);
 
         public bool IsGenerated => JSON?.GameMode == BonesModeModule.BONES_MODE;
 
         [JsonIgnore]
-        public string BonesID
+        string IBonesElement.ID
         {
-            get => JSON?.BonesID;
+            get => ID = JSON?.ID;
             set
             {
+                ID = value;
                 if (JSON is SaveBonesJSON bonesJSON)
-                    bonesJSON.BonesID = value;
+                    bonesJSON.ID = value;
             }
         }
 
@@ -306,8 +395,8 @@ namespace UD_Bones_Folder.Mod
             BonesManagement.VisibilityModes VisibilityMode,
             IBonesSource BonesSource
             )
-            => SaveBonesJSON.CreateInfoFrom(
-                SaveBonesJSON: SaveBonesJSON.DummyBonesJSON(VisibilityMode),
+            => SaveBonesJSON.GetInfoFrom(
+                BonesJSON: SaveBonesJSON.GetDummy(VisibilityMode),
                 Directory: BonesSource.SourceID,
                 SaveSize: 0L,
                 IsDummy: true)
@@ -397,7 +486,7 @@ namespace UD_Bones_Folder.Mod
             yield return $"{GetName()} :: {Description}".Colored("W");
             yield return ColorUtility.CapitalizeExceptFormatting(Info);
             yield return $"{DeathReason} on {GetSaveTimeString()}";
-            yield return $"{Size} {"{" + ID + "} "}".Colored("K");
+            yield return $"{Size} {"{" + base.ID + "} "}".Colored("K");
 
             if (IncludeVersionWarning)
                 yield return GetVersionWarning();
@@ -440,7 +529,7 @@ namespace UD_Bones_Folder.Mod
             {
                 try
                 {
-                    bonesSource.IncrementStat(BonesID, StatName);
+                    bonesSource.IncrementStat(ID, StatName);
                 }
                 catch (Exception x)
                 {
@@ -683,7 +772,7 @@ namespace UD_Bones_Folder.Mod
                 buttons: UIUtils.BackancelButton,
                 contextTitle: $"Bones File Stats".Colored("yellow"),
                 afterRender: FlippedRender,
-                PopupID: $"{nameof(SaveBonesInfo)}.{nameof(ShowBlurbAsync)}::{ID}");
+                PopupID: $"{nameof(SaveBonesInfo)}.{nameof(ShowBlurbAsync)}::{base.ID}");
 
             return UIUtils.CascadableResult.Continue;
         }
@@ -794,7 +883,7 @@ namespace UD_Bones_Folder.Mod
             {
                 foreach (var bonesSource in bonesSources)
                 {
-                    var cremated = await bonesSource.DeleteBonesAsync(BonesID);
+                    var cremated = await bonesSource.DeleteBonesAsync(ID);
                     results.Add(cremated);
                     if (cremated)
                         BonesSources.Remove(bonesSource);
@@ -842,7 +931,7 @@ namespace UD_Bones_Folder.Mod
                 buttons: UIUtils.BackancelButton,
                 contextTitle: $"Bones File Debug Internals".Colored("yellow"),
                 afterRender: FlippedRender,
-                PopupID: $"{nameof(SaveBonesInfo)}.{nameof(ShowDebugInternalsAsync)}::{ID}");
+                PopupID: $"{nameof(SaveBonesInfo)}.{nameof(ShowDebugInternalsAsync)}::{base.ID}");
 
             return UIUtils.CascadableResult.Continue;
         }
@@ -1041,8 +1130,8 @@ namespace UD_Bones_Folder.Mod
             if (JSON is not SaveBonesJSON bonesJSON)
                 return false;
 
-            if (ID != null
-                && ID == The.Game?.GameID)
+            if (base.ID != null
+                && base.ID == The.Game?.GameID)
                 return false;
 
             if (IsBlocked)
@@ -1080,11 +1169,11 @@ namespace UD_Bones_Folder.Mod
             ;
 
         private string GetZoneTierPair()
-            => $"{nameof(BonesSpec.ZoneTier)}: {BonesSpec.ZoneTier}"
+            => $"{nameof(Spec.ZoneTier)}: {Spec.ZoneTier}"
             ;
 
         private string GetZoneTerrainTypePair()
-            => $"TerrainType: {(BonesSpec.ZoneTerrainType.IsNullOrEmpty() ? "none" : BonesSpec.ZoneTerrainType)}"
+            => $"TerrainType: {(Spec.ZoneTerrainType.IsNullOrEmpty() ? "none" : Spec.ZoneTerrainType)}"
             ;
 
         private string GetZoneIDPair()
@@ -1428,7 +1517,7 @@ namespace UD_Bones_Folder.Mod
                 });
 
             if (EnabledMods.IsNullOrEmpty())
-                EnabledMods = new(ID, ModVersion, JSON.ModsEnabled);
+                EnabledMods = ModRecordSet.Get(ID, ModVersion, JSON.ModsEnabled);
 
             return ModsDifferInfo.Get(EnabledMods, IsDummy);
         }
@@ -1443,31 +1532,14 @@ namespace UD_Bones_Folder.Mod
                 return timeComp;
 
             var noneType = IBonesSource.SourceType.None;
-            var sourceType = BonesSources.GetBestSource(BonesID)?.Type ?? noneType;
-            var otherSourceType = Other.BonesSources.GetBestSource(BonesID)?.Type ?? noneType;
+            var sourceType = BonesSources.GetBestSource(ID)?.Type ?? noneType;
+            var otherSourceType = Other.BonesSources.GetBestSource(ID)?.Type ?? noneType;
 
             if (sourceType == noneType
                 || otherSourceType == noneType)
                 return (sourceType == noneType).CompareTo(otherSourceType == noneType);
 
             return sourceType.CompareTo(otherSourceType);
-        }
-
-        public void Dispose()
-        {
-            ID = null;
-            Name = null;
-            Description = null;
-            SaveTime = null;
-            Info = null;
-            Version = null;
-            JSON = null;
-            Directory = null;
-            Size = null;
-            ModsEnabled = null;
-
-            _BonesSources?.Dispose();
-            _BonesSources = null;
         }
 
         public virtual SaveBonesInfo Vomit(

@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 using Platform.IO;
 
@@ -28,13 +29,136 @@ using GameObject = XRL.World.GameObject;
 
 namespace UD_Bones_Folder.Mod
 {
-    [JsonObject(MemberSerialization.OptOut)]
+    [JsonObject(MemberSerialization.OptIn)]
     [Serializable]
-    public class BonesSpec :
-        IBonesFileElement,
-        IComposite,
-        IDisposable
+    public class BonesSpec
+        : BasePooled<BonesSpec>
+        , IBonesFile<BonesSpec>
     {
+        #region Pooled Getters
+
+        public static BonesSpec Get(
+            string ID,
+            string ZoneID,
+            int ZoneZ,
+            int ZoneTier,
+            string ZoneTerrainType,
+            int RegionTier,
+            string TerrainTravelClass,
+            int Level
+            )
+        {
+            var bonesSpec = Get();
+            bonesSpec.ID = ID;
+            bonesSpec.ZoneID = ZoneID;
+            bonesSpec.ZoneZ = ZoneZ;
+            bonesSpec.ZoneTier = ZoneTier;
+            bonesSpec.ZoneTerrainType = ZoneTerrainType;
+            bonesSpec.RegionTier = RegionTier;
+            bonesSpec.TerrainTravelClass = TerrainTravelClass;
+            bonesSpec.Level = Level;
+            return bonesSpec;
+        }
+
+        public static BonesSpec GetWild(
+            string ID,
+            string ZoneID
+            )
+            => Get(
+                ID: ID,
+                ZoneID: ZoneID,
+                ZoneZ: -1,
+                ZoneTier: -1,
+                ZoneTerrainType: Wildcard,
+                RegionTier: -1,
+                TerrainTravelClass: Wildcard,
+                Level: -1)
+            ;
+
+        public static BonesSpec Get(
+            GameObject LunarRegent,
+            Zone Zone
+            )
+        {
+            var bonesSpec = GetWild(
+                ID: The.Game?.GameID,
+                ZoneID: Zone.ZoneID);
+
+            if (LunarRegent != null)
+                bonesSpec.Level = LunarRegent.Level;
+
+            if (Zone != null)
+            {
+                bonesSpec.ZoneID = Zone.ZoneID;
+                bonesSpec.ZoneZ = Zone.GetZoneZ();
+                bonesSpec.ZoneTier = Zone.NewTier;
+                CheckConvertToUnderGround(bonesSpec, Zone.GetTerrainObject());
+            }
+
+            if (LunarRegent?.IsPlayer() is true)
+                bonesSpec.PerformWildCarding();
+
+            return bonesSpec;
+        }
+
+        public static BonesSpec Get(GameObject LunarRegent)
+            => Get(LunarRegent, LunarRegent.CurrentZone)
+            ;
+
+        public static BonesSpec Get(BonesSpec Source)
+            => Get(
+                ID: Source.ID,
+                Level: Source.Level,
+                ZoneID: Source.ZoneID,
+                ZoneZ: Source.ZoneZ,
+                ZoneTier: Source.ZoneTier,
+                ZoneTerrainType: Source.ZoneTerrainType,
+                RegionTier: Source.RegionTier,
+                TerrainTravelClass: Source.TerrainTravelClass)
+            ;
+
+        public static BonesSpec Get(
+            GameObject LunarRegent,
+            PseudoZone PseudoZone
+            )
+        {
+            var bonesSpec = GetWild(
+                ID: The.Game?.GameID,
+                ZoneID: PseudoZone.ZoneID);
+
+            if (LunarRegent != null)
+                bonesSpec.Level = LunarRegent.Level;
+
+            if (PseudoZone != null)
+            {
+                bonesSpec.ZoneID = PseudoZone.ZoneID;
+                bonesSpec.ZoneZ = PseudoZone.ZoneRequest.Z;
+                bonesSpec.ZoneTier = PseudoZone.NewTier;
+
+                CheckConvertToUnderGround(bonesSpec, PseudoZone);
+            }
+
+            if (LunarRegent?.IsPlayer() is true)
+                bonesSpec.PerformWildCarding();
+
+            return bonesSpec;
+        }
+
+        public static BonesSpec Get(string JSON)
+        {
+            var bonesSpec = Get();
+            JsonConvert.PopulateObject(JSON, bonesSpec);
+            return bonesSpec;
+        }
+
+        public static async Task<BonesSpec> GetAsync(string FilePath)
+            => await File.ExistsAsync(FilePath)
+            ? Get(await File.ReadAllTextAsync(FilePath))
+            : null
+            ;
+
+        #endregion
+
         [Serializable]
         public enum ApproxDepth
         {
@@ -68,115 +192,97 @@ namespace UD_Bones_Folder.Mod
 
         public static ApproxDepthEqualityComparer DefaultApproxDepthEqualityComparer = new();
 
+        [JsonIgnore]
+        string IBonesFile.FileName => BonesManager.BonesSpecName;
+        [JsonIgnore]
+        string IBonesFile.Extension => BonesManager.JsonExt;
+
+        [JsonIgnore]
+        public static readonly BonesSpec Dummy
+            = GetWild(Guid.Empty.ToString(), "BonesWorld.11.22.1.1.10")
+            ;
+
         public static string MissingTerrainType => "Mystery";
         public static string Wildcard => "*";
 
+        [JsonProperty]
         public string ID;
 
         [JsonIgnore]
-        string IBonesFileElement.BonesID
+        string IBonesElement.ID
         {
             get => ID;
             set => ID = value;
         }
 
+        [JsonProperty]
         public int Level;
 
+        [JsonProperty]
         public string ZoneID;
+        [JsonProperty]
         public int ZoneZ;
+        [JsonProperty]
         public int ZoneTier;
 
+        [JsonProperty]
         public string ZoneTerrainType;
+        [JsonProperty]
         public int RegionTier;
+        [JsonProperty]
         public string TerrainTravelClass;
 
-        public BonesSpec()
-            : base()
-        { }
-
-        public BonesSpec(BonesSpec Source)
-            : this()
+        private static bool CheckConvertToUnderGround(BonesSpec BonesSpec)
         {
-            ID = Source.ID;
-            Level = Source.Level;
-            ZoneID = Source.ZoneID;
-            ZoneZ = Source.ZoneZ;
-            ZoneTier = Source.ZoneTier;
-            ZoneTerrainType = Source.ZoneTerrainType;
-            RegionTier = Source.RegionTier;
-            TerrainTravelClass = Source.TerrainTravelClass;
-        }
-
-        public BonesSpec(
-            GameObject LunarRegent,
-            Zone Zone
-            )
-            : this()
-        {
-            ID = The.Game?.GameID;
-
-            if (LunarRegent != null)
-                Level = LunarRegent.Level;
-
-            if (Zone != null)
+            if (GetApproxDepth(BonesSpec.ZoneZ) >= ApproxDepth.Abyssal)
             {
-                ZoneID = Zone.ZoneID;
-                ZoneZ = Zone.GetZoneZ();
-                ZoneTier = Zone.NewTier;
-
-                if (Zone.GetTerrainObject() is GameObject zoneTerrain)
-                {
-                    ZoneTerrainType = zoneTerrain.GetTagOrStringProperty("Terrain", MissingTerrainType);
-
-                    int.TryParse(zoneTerrain.GetTag("RegionTier", "1"), out RegionTier);
-
-                    TerrainTravelClass = zoneTerrain.GetPart<TerrainTravel>()?.TravelClass ?? "none";
-                }
-
-                if (GetApproxDepth(ZoneZ) >= ApproxDepth.Abyssal)
-                {
-                    RegionTier = Tier.Constrain(RegionTier + 5);
-                    ZoneTerrainType = "Underground";
-                    TerrainTravelClass = "Underground";
-                }
+                BonesSpec.RegionTier = Tier.Constrain(BonesSpec.RegionTier + 5);
+                BonesSpec.ZoneTerrainType = "Underground";
+                BonesSpec.TerrainTravelClass = "Underground";
+                return true;
             }
-
-            if (LunarRegent?.IsPlayer() is true)
-                PerformWildCarding();
+            return false;
         }
 
-        public BonesSpec(
-            GameObject LunarRegent,
+        private static bool CheckConvertToUnderGround(
+            BonesSpec BonesSpec,
+            int RegionTier,
+            string ZoneTerrainType,
+            string TerrainTravelClass
+            )
+        {
+            if (!CheckConvertToUnderGround(BonesSpec))
+                return true;
+
+            BonesSpec.RegionTier = RegionTier;
+            BonesSpec.ZoneTerrainType = ZoneTerrainType;
+            BonesSpec.TerrainTravelClass = TerrainTravelClass;
+            return false;
+        }
+
+        private static bool CheckConvertToUnderGround(
+            BonesSpec BonesSpec,
+            GameObject ZoneTerrain
+            )
+            => CheckConvertToUnderGround(
+                BonesSpec: BonesSpec,
+                RegionTier: int.TryParse(ZoneTerrain.GetTag("RegionTier", "1"), out int regionTier)
+                    ? regionTier
+                    : -1,
+                ZoneTerrainType: ZoneTerrain?.GetTagOrStringProperty("Terrain", null) ?? MissingTerrainType,
+                TerrainTravelClass: ZoneTerrain?.GetPart<TerrainTravel>()?.TravelClass ?? "none")
+            ;
+
+        private static bool CheckConvertToUnderGround(
+            BonesSpec BonesSpec,
             PseudoZone PseudoZone
             )
-            : this()
-        {
-            ID = The.Game?.GameID;
-
-            if (LunarRegent != null)
-                Level = LunarRegent.Level;
-
-            if (PseudoZone != null)
-            {
-                ZoneID = PseudoZone.ZoneID;
-                ZoneZ = PseudoZone.ZoneRequest.Z;
-                ZoneTier = PseudoZone.NewTier;
-
-                ZoneTerrainType = PseudoZone.ZoneTerrainType;
-                RegionTier = PseudoZone.RegionTier;
-                TerrainTravelClass = PseudoZone.TerrainTravelClass;
-
-                if (GetApproxDepth(ZoneZ) >= ApproxDepth.Abyssal)
-                {
-                    RegionTier = Tier.Constrain(RegionTier + 5);
-                    ZoneTerrainType = "Underground";
-                    TerrainTravelClass = "Underground";
-                }
-            }
-
-            if (LunarRegent?.IsPlayer() is true)
-                PerformWildCarding();
-        }
+            => CheckConvertToUnderGround(
+                BonesSpec: BonesSpec,
+                RegionTier: PseudoZone.RegionTier,
+                ZoneTerrainType: PseudoZone.ZoneTerrainType,
+                TerrainTravelClass: PseudoZone.TerrainTravelClass)
+            ;
 
         private bool SeededPerMyriadChance(string Field, int Chance)
             => BonesModeModule.SeededPerMyriadChance($"{nameof(BonesSpec)}::{ZoneID}::{Field}", Chance)
@@ -227,7 +333,7 @@ namespace UD_Bones_Folder.Mod
             ;
 
         public static BonesSpec GetPlayerSpec(Zone Zone)
-            => new(The.Player, Zone)
+            => Get(The.Player, Zone)
             ;
 
         public static ApproxDepth GetApproxDepth(int ZoneZ)
@@ -297,7 +403,7 @@ namespace UD_Bones_Folder.Mod
             => IsWithinSpec(GetPlayerSpec(Zone))
             ;
 
-        public void Dispose()
+        public override void OnDispose()
         {
             ID = null;
             Level = 0;
@@ -308,6 +414,25 @@ namespace UD_Bones_Folder.Mod
             RegionTier = 0;
             TerrainTravelClass = null;
         }
+
+        public BonesSpec FromJToken(JToken JToken)
+        {
+            OnDispose();
+            try
+            {
+                JsonConvert.PopulateObject(JToken.ToString(), this);
+            }
+            catch (Exception x)
+            {
+                Utils.Error($"Failed to populate {GetType()?.ToStringWithGenerics() ?? "MISSING_TYPE"}", x);
+                Utils.Log(JToken.ToString());
+            }
+            return this;
+        }
+
+        public async Task WriteToFileAsync(string FilePath)
+            => await File.WriteAllTextAsync(FilePath, JsonConvert.SerializeObject(this, Formatting.Indented))
+            ;
 
         public static explicit operator RouteQuery(BonesSpec Operand)
         {

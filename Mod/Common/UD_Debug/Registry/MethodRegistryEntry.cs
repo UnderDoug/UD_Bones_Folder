@@ -225,7 +225,7 @@ namespace UD_Bones_Folder.Mod.Logging
             if (this == Other)
                 return true;
 
-            if (!MethodBase.IsSuperficiallyEquivalent(Other))
+            if (!MethodBase.IsSuperficiallyEquivalent(Other, TypeStrict: false))
                 return false;
 
             if (!MethodBase.HasMatchingParams(Other, TypeStrict: false))

@@ -37,7 +37,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         }
 
         public string ZoneID;
-        public string BonesID;
+        public string ID;
         public AllocationTypes Type;
 
         [NonSerialized]
@@ -59,7 +59,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         ) : this()
         {
             this.ZoneID = ZoneID;
-            this.BonesID = BonesID;
+            this.ID = BonesID;
             this.Type = Type;
         }
 
@@ -247,7 +247,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 allocation.AssignType(Zone);
 
             if (allocation.Type == AllocationTypes.None)
-                allocation.BonesID = null;
+                allocation.ID = null;
 
             return allocation;
         }
@@ -259,7 +259,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
                 string catchFlag = "none (weird error)";
                 try
                 {
-                    Utils.Log($"{nameof(ZoneBonesAllocation)}.{nameof(GetForZone)}({nameof(Zone)}: {Zone.ZoneID}, {nameof(BonesID)}: {BonesID ?? "pre-alloc"})");
+                    Utils.Log($"{nameof(ZoneBonesAllocation)}.{nameof(GetForZone)}({nameof(Zone)}: {Zone.ZoneID}, {nameof(ID)}: {ID ?? "pre-alloc"})");
 
                     InitZoneParts(Zone);
                     InitZoneBuilders(Zone);
@@ -331,7 +331,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         }
 
         public override string ToString()
-            => $"{ZoneID}::{Type}{(BonesID.IsNullOrEmpty() ? null : $"{{{BonesID}}}")}";
+            => $"{ZoneID}::{Type}{(ID.IsNullOrEmpty() ? null : $"{{{ID}}}")}";
 
         public bool IsNoBones()
             => Type == AllocationTypes.None
@@ -349,7 +349,7 @@ namespace UD_Bones_Folder.Mod.BonesSystem
         public bool HasAssignedBones()
             => !IsNoBones()
             && !IsBlocked()
-            && !BonesID.IsNullOrEmpty()
+            && !ID.IsNullOrEmpty()
             ;
 
         public void SetBlocked()

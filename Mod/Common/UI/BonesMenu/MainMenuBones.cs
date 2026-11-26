@@ -126,7 +126,6 @@ namespace UD_Bones_Folder.Mod.UI
                     {
                         if (Options.EnableOsseousAshDownloads)
                         {
-                            Loading.SetLoadingStatus($"Loading Bones...");
                             foreach (var host in ServerUtils.AllHosts(h => h.IsOnCooldown))
                             {
                                 string hostName = host.GetHostNameWithProtocol();

@@ -338,7 +338,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             {
                 Write();
                 if (Dispose)
-                    Host.Dispose(DisposePending: true);
+                    Host.OnDispose(DisposePending: true);
             }
         }
 
@@ -349,7 +349,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             {
                 if (Remove(host))
                 {
-                    host.Dispose(DisposePending: true);
+                    host.OnDispose(DisposePending: true);
                     any = true;
                 }
             }
@@ -397,7 +397,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         {
             foreach (var host in this)
                 if (Where?.Invoke(host) is not false)
-                    host.Dispose(DisposePending: DisposePendingSavGz);
+                    host.OnDispose(DisposePending: DisposePendingSavGz);
 
             Clear();
         }

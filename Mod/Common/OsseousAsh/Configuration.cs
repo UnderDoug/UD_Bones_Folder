@@ -47,7 +47,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 
         public static string UserIDString => (Instance?.ID)?.ToString() ?? "MISSING_USER";
 
-        public static string DefaultOsseousAshHandle => Steamworks.SteamFriends.GetPersonaName() ?? "{{K|A Mysterious Stranger}}";
+        public static string DefaultHandle => Steamworks.SteamFriends.GetPersonaName() ?? "{{K|A Mysterious Stranger}}";
 
         public const string OSSEOUS_ASH_UPLOADS = "{{yellow|uploads}}";
         public const string OSSEOUS_ASH_DOWNLOADS = "{{red|downloads}}";
@@ -205,7 +205,7 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                     configJSON = new Configuration
                     {
                         ID = Guid.NewGuid(),
-                        Handle = DefaultOsseousAshHandle,
+                        Handle = DefaultHandle,
                         AskAtStartup = true,
                         EnableDownloads = false,
                         EnableUploads = false,

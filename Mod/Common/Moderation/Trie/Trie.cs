@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -11,8 +12,77 @@ using SerializeField = UnityEngine.SerializeField;
 namespace UD_Bones_Folder.Mod.Moderation
 {
     [Serializable]
-    public class Trie : TrieNode
+    public class Trie : TrieNode, IPooled<Trie>
     {
+        #region Pooled
+
+        private static ConcurrentBag<Trie> UnusedPool => IPooled<Trie>.UnusedPool;
+
+        protected bool Pooled;
+
+        public static Trie Get(string Name, IEnumerable<string> Words)
+        {
+            lock (UnusedPool)
+            {
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse(Name, Words);
+            }
+        }
+
+        private Trie Reuse(string Name, IEnumerable<string> Words)
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {nameof(Trie)} not in pool");
+
+            Pooled = false;
+            this.Name = Name ?? $"{GetType().ToStringWithGenerics()}::{++CurrentID}";
+            try
+            {
+                if (Words.IsNullOrEmpty())
+                    throw new ArgumentException($"Must contain elements", nameof(Words));
+
+                Add(Words);
+            }
+            catch (Exception x)
+            {
+                Utils.Warn($"Failed to add {nameof(Words)} to new {nameof(Trie)}", x);
+            }
+            return this;
+        }
+
+        public override void OnDispose()
+        {
+            base.OnDispose();
+            Name = null;
+            ClearPatternCaches();
+            InitialTokens.Clear();
+            FinalTokens.Clear();
+            IsEnd = true;
+        }
+
+        public override void Dispose()
+        {
+            // skip the base dispose since it would want to put this (Trie) into the TrieNode UnusedPool
+            OnDispose();
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+
+        #region Pooled Getters
+
+        public static Trie Get(params string[] Words)
+            => Get(null, Words.IteratorSafe())
+            ;
+
+        #endregion
+        #endregion
+
         private static int CurrentID = 0;
         private readonly Dictionary<Token, int> InitialTokens = new();
         private readonly Dictionary<Token, int> FinalTokens = new();
@@ -35,27 +105,6 @@ namespace UD_Bones_Folder.Mod.Moderation
             Name ??= $"{GetType().Name}::{++CurrentID}";
             IsEnd = true;
         }
-
-        public Trie(string Name, IEnumerable<string> Words)
-            : this()
-        {
-            this.Name = Name ?? $"{GetType().Name}::{++CurrentID}";
-            try
-            {
-                if (Words.IsNullOrEmpty())
-                    throw new ArgumentException($"Must contain elements", nameof(Words));
-
-                Add(Words);
-            }
-            catch (Exception x)
-            {
-                Utils.Warn($"Failed to add {nameof(Words)} to new {nameof(Trie)}", x);
-            }
-        }
-
-        public Trie(params string[] Words)
-            : this(null, Words.IteratorSafe())
-        { }
 
         protected override string DebugName()
             => $"{base.DebugName()}[{Name}]"
@@ -157,16 +206,6 @@ namespace UD_Bones_Folder.Mod.Moderation
         {
             foreach (var word in GetWords(WhereToken: ExcludeSpecialTokens ? t => !t.IsSpecial : null))
                 yield return (string)word;
-        }
-
-        public override void Clear()
-        {
-            base.Clear();
-            Name = null;
-            ClearPatternCaches();
-            InitialTokens.Clear();
-            FinalTokens.Clear();
-            IsEnd = true;
         }
     }
 }

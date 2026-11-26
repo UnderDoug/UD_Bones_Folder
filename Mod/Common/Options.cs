@@ -218,7 +218,7 @@ namespace UD_Bones_Folder.Mod
             }
         }
 
-        [OptionFlag] public static string OsseousAshHandle => OsseousAshConfig?.Handle ?? Configuration.DefaultOsseousAshHandle;
+        [OptionFlag] public static string OsseousAshHandle => OsseousAshConfig?.Handle ?? Configuration.DefaultHandle;
 
         #endregion
         #region Option Helpers
@@ -324,7 +324,7 @@ namespace UD_Bones_Folder.Mod
                 && optionsByID.TryGetValue("UD_Bones_Folder_OsseousAshHandle", out var handleOption) is true)
             {
                 BaseHandleDisplayText ??= handleOption.DisplayText;
-                handleOption.DisplayText = $"{BaseHandleDisplayText}: {OsseousAshHandle ?? Configuration.DefaultOsseousAshHandle}";
+                handleOption.DisplayText = $"{BaseHandleDisplayText}: {OsseousAshHandle ?? Configuration.DefaultHandle}";
             }
         }
 

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -12,36 +13,41 @@ using SerializeField = UnityEngine.SerializeField;
 namespace UD_Bones_Folder.Mod.Moderation
 {
     [Serializable]
-    public class TrieNode : IComposite, IDisposable
+    public class TrieNode : IPooled<TrieNode>, IComposite
     {
-        public class Word : IEnumerable<Token>, IDisposable
+        public class Word : BasePooled<Word>, IEnumerable<Token>
         {
-            private Rack<Token> Tokens;
-            private Rack<Token> ConsumedTokens;
+            #region Pooled Getters
 
-            public Word()
-            { }
-
-            public Word(IEnumerable<Token> Tokens)
-                : this()
+            public static Word Get(IEnumerable<Token> Tokens)
             {
+                var word = Get();
                 if (Tokens == null)
                     throw new ArgumentNullException(nameof(Tokens));
 
                 if (Tokens.Count() < 1)
                     throw new ArgumentOutOfRangeException(nameof(Tokens), "Cannot be empty");
 
-                this.Tokens = new(Tokens.Count());
-                this.Tokens.AddRange(Tokens);
-                ConsumedTokens = new();
+                word.Tokens = ScopeDisposedList<Token>.GetFromPoolFilledWith(Tokens);
+                word.ConsumedTokens = ScopeDisposedList<Token>.GetFromPool();
+
+                return word;
             }
 
-            public Word(string String)
-                : this(GetTokens(String))
-            { }
+            public static Word Get(string String)
+                => Get(GetTokens(String))
+                ;
 
-            public Word(Word Word)
-                : this((string)Word)
+            public static Word Get(Word Word)
+                => Get((string)Word)
+                ;
+
+            #endregion
+
+            private ScopeDisposedList<Token> Tokens;
+            private ScopeDisposedList<Token> ConsumedTokens;
+
+            public Word()
             { }
 
             public static IEnumerable<Token> GetTokens(string String)
@@ -80,7 +86,7 @@ namespace UD_Bones_Folder.Mod.Moderation
             public static Word FromString(string String)
                 => GetTokens(String) is IEnumerable<Token> tokens
                     && !tokens.IsNullOrEmpty()
-                ? new Word(tokens)
+                ? Get(tokens)
                 : null
                 ;
 
@@ -139,8 +145,9 @@ namespace UD_Bones_Folder.Mod.Moderation
                 return token;
             }
 
-            public void Dispose()
+            public override void OnDispose()
             {
+                Tokens?.Dispose();
                 Tokens?.Clear();
                 Tokens = null;
                 ConsumedTokens?.Clear();
@@ -158,7 +165,7 @@ namespace UD_Bones_Folder.Mod.Moderation
                 ;
         }
 
-        public struct NodeInfo : IDisposable
+        public struct NodeInfo : IPooled<NodeInfo>
         {
             public enum NodeType
             {
@@ -166,23 +173,116 @@ namespace UD_Bones_Folder.Mod.Moderation
                 CharClass, // Character Class: [abc] 
                 Group, // Group: (ab|ac|abc)
             }
+            
+            #region Pooled
+
+            private static ConcurrentBag<NodeInfo> UnusedPool => IPooled<NodeInfo>.UnusedPool;
+
+            private bool Pooled;
+
+            bool IPooled.Pooled { readonly get => Pooled; set => Pooled = value; }
+
+            public static NodeInfo Get(TrieNode Node, NodeType Type)
+            {
+                lock (UnusedPool)
+                {
+                    if (!UnusedPool.TryTake(out var result))
+                        result = new() { Pooled = true };
+
+                    return result.Reuse(Node, Type);
+                }
+            }
+
+            private NodeInfo Reuse(TrieNode Node, NodeType Type)
+            {
+                if (!Pooled)
+                    throw new Exception($"Attempt to reuse {nameof(NodeInfo)} not in pool");
+
+                Pooled = false;
+                this.Node = Node;
+                this.Type = Type;
+                return this;
+            }
+
+            public void OnDispose()
+            {
+                Node = null;
+                Type = NodeType.Single;
+            }
+
+            public void Dispose()
+            {
+                OnDispose();
+                if (!Pooled)
+                {
+                    Pooled = true;
+                    lock (UnusedPool)
+                        UnusedPool.Add(this);
+                }
+            }
+
+            #endregion
+
             public TrieNode Node;
             public NodeType Type;
 
             public override readonly string ToString()
                 => Node.ToString()
                 ;
-
-            public void Dispose()
-            {
-                Node = null;
-                Type = NodeType.Single;
-            }
         }
 
         [Serializable]
-        public struct Token : IEquatable<Token>, IComposite, IDisposable
+        public struct Token : IPooled<Token>, IEquatable<Token>, IComposite
         {
+            #region Pooled
+
+            private static ConcurrentBag<Token> UnusedPool => IPooled<Token>.UnusedPool;
+
+            private bool Pooled;
+
+            bool IPooled.Pooled { readonly get => Pooled; set => Pooled = value; }
+
+            public static Token Get(string Value, Range Count)
+            {
+                lock (UnusedPool)
+                {
+                    if (!UnusedPool.TryTake(out var result))
+                        result = new() { Pooled = true };
+
+                    return result.Reuse(Value, Count);
+                }
+            }
+
+            private Token Reuse(string Value, Range Count)
+            {
+                if (!Pooled)
+                    throw new Exception($"Attempt to reuse {nameof(Token)} not in pool");
+
+                Pooled = false;
+                this.Value = Value;
+                this.Count = Count;
+                return this;
+            }
+
+            public void OnDispose()
+            {
+                Value = null;
+                Count = default;
+            }
+
+            public void Dispose()
+            {
+                OnDispose();
+                if (!Pooled)
+                {
+                    Pooled = true;
+                    lock (UnusedPool)
+                        UnusedPool.Add(this);
+                }
+            }
+
+            #endregion
+
             public static char[] RegexTokens = new char[3]
             {
                 '?', // Zero or one
@@ -365,11 +465,7 @@ namespace UD_Bones_Folder.Mod.Moderation
                     return false;
                 }
 
-                Token = new Token
-                {
-                    Value = value,
-                    Count = count,
-                };
+                Token = Get(value, count);
                 return true;
             }
 
@@ -417,12 +513,6 @@ namespace UD_Bones_Folder.Mod.Moderation
                 && Count.Equals(other.Count)
                 ;
 
-            public void Dispose()
-            {
-                Value = null;
-                Count = default;
-            }
-
             public static bool operator ==(Token left, Token right)
                 => left.Equals(right)
                 ;
@@ -432,18 +522,73 @@ namespace UD_Bones_Folder.Mod.Moderation
                 ;
         }
 
-        public static Dictionary<string, string> Alternatives = new()
+        #region Pooled
+
+        private static ConcurrentBag<TrieNode> UnusedPool => IPooled<TrieNode>.UnusedPool;
+
+        private bool Pooled;
+
+        bool IPooled.Pooled { get => Pooled; set => Pooled = value; }
+
+        private static TrieNode Get(Token Value, TrieNode Parent)
+        {
+            lock (UnusedPool)
             {
-                { "@", "a" },
-                { "4", "a" },
-                { "6", "b" },
-                { "3", "e" },
-                { "9", "g" },
-                { "1", "i" },
-                { "!", "i" },
-                { "5", "s" },
-                { "7", "t" },
-            };
+                if (!UnusedPool.TryTake(out var result))
+                    result = new() { Pooled = true };
+
+                return result.Reuse(Value, Parent);
+            }
+        }
+
+        private TrieNode Reuse(Token Value, TrieNode Parent)
+        {
+            if (!Pooled)
+                throw new Exception($"Attempt to reuse {nameof(TrieNode)} not in pool");
+
+            Pooled = false;
+            this.Value = Value;
+            _Parent = Parent;
+            return this;
+        }
+
+        public virtual void OnDispose()
+        {
+            _Parent = null;
+            Value = default;
+            foreach ((var token, var child) in Children.IteratorSafe())
+            {
+                token.Dispose();
+                child.Dispose();
+            }
+            Children.Clear();
+        }
+
+        public virtual void Dispose()
+        {
+            OnDispose();
+            if (!Pooled)
+            {
+                Pooled = true;
+                lock (UnusedPool)
+                    UnusedPool.Add(this);
+            }
+        }
+
+        #endregion
+
+        public static readonly Dictionary<string, string> Alternatives = new()
+        {
+            { "@", "a" },
+            { "4", "a" },
+            { "6", "b" },
+            { "3", "e" },
+            { "9", "g" },
+            { "1", "i" },
+            { "!", "i" },
+            { "5", "s" },
+            { "7", "t" },
+        };
 
         [SerializeField]
         private TrieNode _Parent;
@@ -463,17 +608,10 @@ namespace UD_Bones_Folder.Mod.Moderation
             ;
 
         private NodeInfo? NodeInfoCache;
-        private IEnumerable<NodeInfo> ChildNodeInfoCache;
+        private ScopeDisposedList<NodeInfo> ChildNodeInfoCache;
 
         public TrieNode()
         { }
-
-        public TrieNode(Token Value, TrieNode Parent)
-            : this()
-        {
-            this.Value = Value;
-            _Parent = Parent;
-        }
 
         public virtual TrieNode this[Token Token]
         {
@@ -489,14 +627,13 @@ namespace UD_Bones_Folder.Mod.Moderation
                 if (value == null)
                 {
                     if (TryGetValue(Token, out var child))
-                        child.Clear();
+                        child.Dispose();
 
                     Children.Remove(Token);
                 }
                 else
                 {
                     Children[Token] = value;
-
                 }
             }
         }
@@ -524,7 +661,7 @@ namespace UD_Bones_Folder.Mod.Moderation
             if (Tokens.IsNullOrEmpty())
                 return false;
 
-            using var word = new Word(Tokens);
+            using var word = Word.Get(Tokens);
             return Contains(word);
         }
 
@@ -573,7 +710,7 @@ namespace UD_Bones_Folder.Mod.Moderation
             {
                 if (!TryGetValue(token, out TrieNode child))
                 {
-                    child = this[token] = new(token, this);
+                    child = this[token] = Get(token, this);
                     ClearNodeInfoCaches();
                 }
                 return child.Require(Word);
@@ -722,11 +859,7 @@ namespace UD_Bones_Folder.Mod.Moderation
         public NodeInfo GetNodeInfo(out IEnumerable<NodeInfo> ChildInfos)
         {
             ChildInfos = GetChildrenInfo();
-            return NodeInfoCache ??= new NodeInfo
-            {
-                Node = this,
-                Type = GetNodeType(ChildInfos),
-            };
+            return NodeInfoCache ??= NodeInfo.Get(this, GetNodeType(ChildInfos));
         }
 
         public NodeInfo GetNodeInfo()
@@ -762,8 +895,9 @@ namespace UD_Bones_Folder.Mod.Moderation
             }
         }
 
-        public IEnumerable<NodeInfo> GetChildrenInfo()
-            => ChildNodeInfoCache ??= GetChildrenInfoInternal();
+        public ScopeDisposedList<NodeInfo> GetChildrenInfo()
+            => ChildNodeInfoCache ??= ScopeDisposedList<NodeInfo>.GetFromPoolFilledWith(GetChildrenInfoInternal())
+            ;
 
         private string AsNonCaptureGroup(string String)
         {
@@ -862,7 +996,7 @@ namespace UD_Bones_Folder.Mod.Moderation
         public Word ToWord(Predicate<Token> Where)
             => YieldParentTokens(Where) is IEnumerable<Token> tokens
                 && !tokens.IsNullOrEmpty()
-            ? new Word(tokens)
+            ? Word.Get(tokens)
             : null
             ;
 
@@ -872,27 +1006,13 @@ namespace UD_Bones_Folder.Mod.Moderation
 
         protected void ClearNodeInfoCaches()
         {
+            NodeInfoCache?.Dispose();
             NodeInfoCache = null;
+            ChildNodeInfoCache?.ForEach(n => n.Dispose());
+            ChildNodeInfoCache?.Dispose();
             ChildNodeInfoCache = null;
             foreach (var child in Children.Values.IteratorSafe())
                 child.ClearNodeInfoCaches();
-        }
-
-        public virtual void Clear()
-        {
-            _Parent = null;
-
-            Value = default;
-
-            foreach (var child in Children.Values)
-                child.Clear();
-
-            Children.Clear();
-        }
-
-        public virtual void Dispose()
-        {
-            Clear();
         }
     }
 }

@@ -61,7 +61,12 @@ namespace UD_Bones_Folder.Mod
 
         public string NameWithGenerics => GetType().ToStringWithGenerics();
 
-        protected T[] Items = Array.Empty<T>();
+        private T[] _Items = Array.Empty<T>();
+        protected virtual T[] Items
+        {
+            get => _Items;
+            set => _Items = value;
+        }
 
         protected int Length;
         protected int Size;
@@ -262,7 +267,7 @@ namespace UD_Bones_Folder.Mod
         #endregion
         #region Collection Helpers
 
-        protected void Resize(int Capacity)
+        protected virtual void Resize(int Capacity)
         {
             if (Capacity == 0)
                 Capacity = DefaultCapacity;
@@ -273,7 +278,7 @@ namespace UD_Bones_Folder.Mod
             Size = Capacity;
         }
 
-        public void EnsureCapacity(int Capacity)
+        public virtual void EnsureCapacity(int Capacity)
         {
             if (Size < Capacity)
                 Resize(Capacity);
@@ -319,6 +324,7 @@ namespace UD_Bones_Folder.Mod
 
         public virtual T[] ToArray()
         {
+            Items ??= Array.Empty<T>();
             T[] array = new T[Length];
             Array.Copy(Items, 0, array, 0, Length);
             return array;
@@ -418,12 +424,17 @@ namespace UD_Bones_Folder.Mod
         #endregion
         #region Disposable
 
-        public virtual void Dispose()
+        protected virtual void ClearItems()
         {
             Items = null;
             Length = 0;
             Size = 0;
             Variant = 0;
+        }
+
+        public virtual void Dispose()
+        {
+            ClearItems();
             EqualityComparer = null;
             Coalescer = null;
         }

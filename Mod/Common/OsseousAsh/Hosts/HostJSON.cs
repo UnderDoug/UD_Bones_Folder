@@ -9,8 +9,34 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
 {
     [JsonObject(MemberSerialization.OptIn)]
     [Serializable]
-    public class HostJSON : IDisposable, IVomitable<HostJSON>
+    public class HostJSON : BasePooled<HostJSON>, IVomitable<HostJSON>
     {
+        #region Pooled Getters
+
+        public static HostJSON Get(Host Host)
+        {
+            var hostJSON = Get();
+            hostJSON.Name = Host.Name;
+            hostJSON.Port = Host.Port;
+            hostJSON.Encrypted = Host.Encrypted;
+            hostJSON.TimeoutMS = Host.TimeoutMS;
+            hostJSON.MaxUploadAttempts = Host.MaxUploadAttempts;
+            hostJSON.Version = Host.Version;
+            hostJSON.Enabled = Host.GetEnabledValueForMenu();
+            hostJSON.JwtToken = Host.JwtToken;
+            hostJSON.User = Host.User;
+            return hostJSON;
+        }
+
+        public static HostJSON Get(User User)
+        {
+            var hostJSON = Get();
+            hostJSON.User = User;
+            return hostJSON;
+        }
+
+        #endregion
+
         [DoVomit]
         [JsonProperty]
         public string Name;
@@ -48,30 +74,6 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
         [JsonProperty]
         public User User;
 
-        public HostJSON()
-            : base()
-        { }
-
-        public HostJSON(User User)
-            : this()
-        {
-            this.User = User;
-        }
-
-        public HostJSON(Host Source)
-            : this()
-        {
-            Name = Source.Name;
-            Port = Source.Port;
-            Encrypted = Source.Encrypted;
-            TimeoutMS = Source.TimeoutMS;
-            MaxUploadAttempts = Source.MaxUploadAttempts;
-            Version = Source.Version;
-            Enabled = Source.GetEnabledValueForMenu();
-            JwtToken = Source.JwtToken;
-            User = Source.User;
-        }
-
         public static void CopyTo(
             HostJSON Source,
             ref Host Destination
@@ -108,10 +110,10 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
             ;
 
         public static HostJSON GetFrom(Host Host)
-            => new(Host)
+            => Get(Host)
             ;
 
-        public void Dispose()
+        public override void OnDispose()
         {
             Name = default;
             Port = default;

@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 namespace UD_Bones_Folder.Mod.OsseousAsh
 {
-    public class PendingWebTask<T>
+    /*public class PendingWebTask<T>
     {
         public TaskCompletionSource<T> CompletionSource;
         public Task<T> Task;
@@ -28,5 +28,5 @@ namespace UD_Bones_Folder.Mod.OsseousAsh
                 CompletionSource.TrySetException(x);
             }
         }
-    }
+    }*/
 }

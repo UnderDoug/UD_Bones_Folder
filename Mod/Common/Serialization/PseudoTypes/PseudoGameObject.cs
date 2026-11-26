@@ -19,8 +19,25 @@ using static UD_Bones_Folder.Mod.Serialization.PseudoTypes.LunarPartyPseudoAddre
 namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
 {
     [Serializable]
-    public class PseudoGameObject : IComposite, IDisposable
+    public class PseudoGameObject : BasePooled<PseudoGameObject>, IComposite
     {
+        #region Pooled Getters
+
+        public static PseudoGameObject Get(
+            PseudoCell Cell,
+            GameObject GameObject,
+            int Index
+            )
+        {
+            var psg = Get();
+
+            psg.Address = PseudoAddress.Get(Cell, GameObject, Index);
+            psg.GameObject = GameObject;
+
+            return psg;
+        }
+
+        #endregion
         public bool WantFieldReflection => false;
 
         public PseudoAddress Address;
@@ -41,15 +58,11 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
         // Not Serialized
         protected UD_Bones_Moderated ModeratedPart;
 
-        public PseudoGameObject()
-        { }
+        public bool Orphaned;
 
-        public PseudoGameObject(PseudoCell Cell, GameObject GameObject, int Index)
-        {
-            // Utils.Log($"{1.Indent()}{nameof(PseudoGameObject)}..ctor({nameof(GameObject)}: {GameObject?.DebugName ?? "NO_OBJECT"})");
-            Address = new(Cell, GameObject, Index);
-            this.GameObject = GameObject;
-        }
+        public PseudoGameObject()
+            : base()
+        { }
 
         public void Deconstruct(out PseudoAddress Address, out GameObject GameObject)
         {
@@ -192,7 +205,7 @@ namespace UD_Bones_Folder.Mod.Serialization.PseudoTypes
             return clone;
         }
 
-        public void Dispose()
+        public override void OnDispose()
         {
             Address = null;
             GameObject = null;
