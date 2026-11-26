@@ -26,9 +26,8 @@ namespace UD_Bones_Folder.Mod.BonesSystem
     [HasRegisterMethodForDebug]
     public class BonesFolder : BaseBonesSource
     {
-        public static string BonesFileName => "LunarRegent";
-        public static string BonesInfoName => $"{BonesFileName}.json";
-        public static string BonesSavGzName => $"{BonesFileName}.sav.gz";
+        public static string BonesFileName => BonesManager.SavGzName;
+        public static string BonesSavGzName => $"{BonesManager.SavGzName}.{BonesManager.SavGzExt}";
         public static string BonesSavGzBakName => $"{BonesSavGzName}.bak";
 
         public static string BonesJSONFileName => $"{BonesManager.BonesInfoName}.{BonesManager.JsonExt}";
